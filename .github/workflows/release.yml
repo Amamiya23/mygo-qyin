@@ -62,6 +62,26 @@ jobs:
       - name: Install NSIS, for the Windows installers
         if: matrix.name == 'Windows'
         run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Filter changelog for update manifests
+        run: |
+          # Keep the full CHANGELOG.md for the GitHub release page, while
+          # stripping GitHub-only sections (download table and blockquotes such
+          # as contributor credits / Linux notes) from in-app update manifests.
+          awk '
+            { sub(/\r$/, "") }
+            /^## / { skip = 0; print; next }
+            /^### 下载指南[[:space:]]*$/ { skip = 1; next }
+            skip { next }
+            /^[[:space:]]*>/ { next }
+            { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/CHANGELOG.md"
+          mv "$RUNNER_TEMP/CHANGELOG.md" CHANGELOG.md
+          awk -v heading="## ${GITHUB_REF_NAME#v}" '
+            /^## / { inside = ($0 == heading); next }
+            inside
+          ' CHANGELOG.md | sed '/./,$!d' > "$RUNNER_TEMP/manifest-notes.md"
+          test -s "$RUNNER_TEMP/manifest-notes.md"
+          cat "$RUNNER_TEMP/manifest-notes.md"
       # macOS uses MyGo's default ad-hoc signature, without Developer ID
       # credentials or notarization. Update archives are signed separately.
       - name: Build and upload
