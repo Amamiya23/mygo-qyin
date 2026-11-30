@@ -97,6 +97,7 @@ func (a *app) view(c *ui.Context) {
 		c.Toast(a.toast)
 		a.toast = ""
 	}
+	a.toastViewport(c, npOpen)
 	a.syncWindows()
 }
 
