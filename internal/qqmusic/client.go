@@ -24,13 +24,26 @@ const UserAgent = "QQMusic 14090008(android 10)"
 const musicuURL = "https://u.y.qq.com/cgi-bin/musicu.fcg"
 
 var httpClient = &http.Client{Transport: network.Transport(), Timeout: 25 * time.Second}
+
+// rememberedTrack keeps the fields needed to resolve playback and fill gaps
+// in sparse search results after the original page or queue has gone away.
+type rememberedTrack struct {
+	MID, MediaMID, Name                   string
+	Artists                               []Artist
+	Album                                 Album
+	Duration                              int64
+	Size128, Size320, SizeHiRes, SizeFLAC int64
+	Volume                                *Loudness
+	NeedsDetails                          bool
+}
+
 var mediaRegistry = struct {
 	sync.RWMutex
-	tracks         map[int64]Track
+	tracks         map[int64]rememberedTrack
 	artists        map[int64]Artist
 	albums         map[int64]Album
 	ownedPlaylists map[int64]string
-}{tracks: map[int64]Track{}, artists: map[int64]Artist{}, albums: map[int64]Album{}, ownedPlaylists: map[int64]string{}}
+}{tracks: map[int64]rememberedTrack{}, artists: map[int64]Artist{}, albums: map[int64]Album{}, ownedPlaylists: map[int64]string{}}
 
 // RememberOwnedPlaylist routes the account's private lists through QQ's owner API.
 func RememberOwnedPlaylist(id int64) {
@@ -58,7 +71,11 @@ func RememberTracks(tracks []Track) {
 	defer mediaRegistry.Unlock()
 	for _, t := range tracks {
 		if t.ID > 0 && t.MID != "" {
-			mediaRegistry.tracks[t.ID] = t
+			mediaRegistry.tracks[t.ID] = rememberedTrack{
+				MID: t.MID, MediaMID: t.MediaMID, Name: t.Name, Artists: t.Artists, Album: t.Album,
+				Duration: t.Duration, Size128: t.Size128, Size320: t.Size320,
+				SizeHiRes: t.SizeHiRes, SizeFLAC: t.SizeFLAC, Volume: t.Volume, NeedsDetails: t.NeedsDetails,
+			}
 		}
 		if t.Album.ID > 0 && t.Album.MID != "" {
 			mediaRegistry.albums[t.Album.ID] = t.Album
@@ -86,11 +103,21 @@ func RememberAlbums(albums []AlbumProfile) {
 		}
 	}
 }
+// knownTrack returns the subset of Track fields remembered for playback
+// resolution and sparse search completion; fields such as Fee, Privilege,
+// Alias, and ProgramID are intentionally omitted.
 func knownTrack(id int64) (Track, bool) {
 	mediaRegistry.RLock()
 	defer mediaRegistry.RUnlock()
 	t, ok := mediaRegistry.tracks[id]
-	return t, ok
+	if !ok {
+		return Track{}, false
+	}
+	return Track{
+		ID: id, MID: t.MID, MediaMID: t.MediaMID, Name: t.Name, Artists: t.Artists, Album: t.Album,
+		Duration: t.Duration, Size128: t.Size128, Size320: t.Size320,
+		SizeHiRes: t.SizeHiRes, SizeFLAC: t.SizeFLAC, Volume: t.Volume, NeedsDetails: t.NeedsDetails,
+	}, true
 }
 func artistMID(id int64) string {
 	mediaRegistry.RLock()

@@ -15,6 +15,7 @@
 | `mygo-v0.10.0-render-resource-lifetime.patch` | 在预算压力下跨开关复用闲置遮罩，固定坐标裁剪保留可复用尺寸；D3D11 / GL / Metal 清理退场的临时纹理及离屏层，保留新版视频处理。 |
 | `mygo-v0.10.0-retained-text-colors.patch` | 为保留的 TextLayout 缓存原绘制元数据并增加逐 span 前景色覆盖，外部歌词逐字淡入及重复描边时复用整行 shaping 与静态绘制信息。 |
 | `mygo-v0.10.0-glyph-color-damage.patch` | 字形几何与 atlas 不变时，将单纯前景色变化的重绘区域细化到变化字形；保留原场景、字形顺序与绘制效果。 |
+| `mygo-v0.10.0-windows-shared-d3d11.patch` | Windows 合成器与原生 UI 渲染器共用硬件 D3D11 设备及 immediate context（前提：合成器仅做 `UpdateSubresource` 等不修改管线状态的操作，不打断渲染器帧内状态）。设备移除后各自重建，WARP 设备各自管理。 |
 
 v0.9.2 已包含上游 Tester 同名内联链接目标修复（#1488）和解析裁剪优化（#1489），
 因此移除 `tester-label-target`、`analytic-clip` 两份本地补丁。新版按后端能力处理
@@ -34,6 +35,16 @@ Get-ChildItem patches/mygo-v0.10.0-*.patch | ForEach-Object {
 
 已应用时，将 `git apply --check` 改为 `git apply --reverse --check` 验证。
 升级依赖后需先检查上游是否已包含对应修复，再重新生成或移除补丁。
+
+## FLAC 解码补丁
+
+`flac-v1.0.14-reuse-samples.patch` 允许连续播放复用每声道的整数样本缓冲。
+普通解码入口和 seek 探测仍使用独立的样本。
+重新生成 vendor 后，应用以下补丁：
+
+```powershell
+git apply --directory=vendor/github.com/mewkiz/flac patches/flac-v1.0.14-reuse-samples.patch
+```
 
 ## v0.10.0 升级
 

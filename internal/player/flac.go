@@ -18,17 +18,18 @@ import (
 // before, so a seek lands on the very sample: decoding from the frame that
 // holds it, found by its header near where the bytes say it is.
 type flacStream struct {
-	dl    *download
-	info  *meta.StreamInfo
-	start int64 // the first frame's byte, after the metadata
-	r     *bufio.Reader
-	pos   int64     // the frame Read returns next
-	skip  int64     // frames to drop before it, after a seek
-	pend  []float32 // decoded, and not yet read: stereo
-	pcm   []float32 // base of pend, retained as its samples are consumed
-	spec  *spectrum
-	drop  func() // lets the download go, as the stream closes
-	once  sync.Once
+	dl      *download
+	info    *meta.StreamInfo
+	start   int64 // the first frame's byte, after the metadata
+	r       *bufio.Reader
+	pos     int64      // the frame Read returns next
+	skip    int64      // frames to drop before it, after a seek
+	pend    []float32  // decoded, and not yet read: stereo
+	pcm     []float32  // base of pend, retained as its samples are consumed
+	samples [8][]int32 // the FLAC decoder's temporary PCM, one buffer per channel
+	spec    *spectrum
+	drop    func() // lets the download go, as the stream closes
+	once    sync.Once
 }
 
 func openFLACStream(dl *download, measure bool) (*flacStream, error) {
@@ -88,7 +89,7 @@ func (s *flacStream) Len() int64 {
 
 // parse parses the frame r is at: its header, then its samples, taking
 // what the header leaves to the stream info from there.
-func (s *flacStream) parse(r io.Reader) (*frame.Frame, error) {
+func (s *flacStream) parse(r io.Reader, samples [][]int32) (*frame.Frame, error) {
 	f, err := frame.New(r)
 	if err != nil {
 		return nil, err
@@ -99,7 +100,7 @@ func (s *flacStream) parse(r io.Reader) (*frame.Frame, error) {
 	if f.SampleRate == 0 {
 		f.SampleRate = s.info.SampleRate
 	}
-	if err := f.Parse(); err != nil {
+	if err := f.ParseWithSampleBuffers(samples); err != nil {
 		return nil, err
 	}
 	return f, nil
@@ -112,7 +113,7 @@ func (s *flacStream) Read(dst []float32) (int, error) {
 		if s.info.NSamples > 0 && s.pos >= int64(s.info.NSamples) {
 			return 0, io.EOF
 		}
-		f, err := s.parse(s.r)
+		f, err := s.parse(s.r, s.samples[:])
 		if err != nil {
 			if err == io.ErrUnexpectedEOF {
 				err = io.EOF
@@ -221,7 +222,7 @@ func (s *flacStream) frameAt(off int64) (at int64, ok bool) {
 			ok = false
 		}
 	}()
-	f, err := s.parse(bufio.NewReaderSize(&downloadReader{d: s.dl, pos: off}, 16<<10))
+	f, err := s.parse(bufio.NewReaderSize(&downloadReader{d: s.dl, pos: off}, 16<<10), nil)
 	if err != nil || f.Channels.Count() != int(s.info.NChannels) {
 		return 0, false
 	}

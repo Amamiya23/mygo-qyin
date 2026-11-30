@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -259,9 +260,16 @@ func TestSparseSearchPlaybackMetadata(t *testing.T) {
 	mediaRegistry.Lock()
 	delete(mediaRegistry.tracks, 8104)
 	mediaRegistry.Unlock()
-	RememberTracks([]Track{{ID: 8103, MID: "known-search-song", MediaMID: "known-search-media", Duration: 180000, Size128: 1234, Size320: 5678, Volume: &Loudness{Gain: -7.603, Peak: .946}}})
-	known := searchTracks([]object{obj(json.RawMessage(`{"id":8103,"mid":"known-search-song","name":"Song"}`))})
-	if len(known) != 1 || known[0].NeedsDetails || known[0].MediaMID != "known-search-media" || known[0].Duration != 180000 || known[0].Size320 != 5678 || known[0].Volume == nil {
+	full := Track{
+		ID: 8103, MID: "known-search-song", MediaMID: "known-search-media", Name: "Song", Duration: 180000,
+		Artists: []Artist{{ID: 8110, MID: "known-artist", Name: "Singer"}},
+		Album:   Album{ID: 8111, MID: "known-album", Name: "Album", PicURL: "https://example.com/cover.jpg"},
+		Size128: 1234, Size320: 5678, SizeFLAC: 9012, SizeHiRes: 34567,
+		Volume: &Loudness{Gain: -7.603, Peak: .946},
+	}
+	RememberTracks([]Track{full})
+	known := searchTracks([]object{obj(json.RawMessage(`{"id":8103,"mid":"known-search-song"}`))})
+	if len(known) != 1 || !reflect.DeepEqual(known[0], full) {
 		t.Fatalf("sparse record destroyed known playback metadata: %+v", known)
 	}
 	sparse := searchTracks([]object{obj(json.RawMessage(`{"id":8104,"mid":"sparse-search-song","name":"Song","interval":180}`))})

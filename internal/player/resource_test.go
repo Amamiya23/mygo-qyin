@@ -1,9 +1,11 @@
 package player
 
 import (
+	"io"
 	"math"
 	"os"
 	"runtime"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"unsafe"
@@ -22,11 +24,57 @@ func flacPCMBlock(t testing.TB) (*flacStream, *frame.Frame) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	f, err := s.parse(s.r)
+	f, err := s.parse(s.r, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s, f
+}
+
+// Decoding successive FLAC frames reuses per-channel samples without changing
+// the PCM, including for the shorter last frame.
+func TestFLACSubframeSamplesReuse(t *testing.T) {
+	data, err := os.ReadFile("testdata/seek.flac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() *flacStream {
+		s, err := openFLACStream(downloaded(data), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	plain, reusable := open(), open()
+	output := make([]float32, int(reusable.info.BlockSizeMax)*2)
+	var previous []int32
+	reused := false
+	for {
+		want, err := plain.parse(plain.r, nil)
+		n, reuseErr := reusable.Read(output)
+		if err == io.EOF && reuseErr == io.EOF {
+			break
+		}
+		if err != nil || reuseErr != nil {
+			t.Fatalf("sequential decode errors %v / %v", err, reuseErr)
+		}
+		plain.decode(want)
+		if !slices.Equal(output[:n], plain.pend) {
+			t.Fatal("reusing samples changed decoded PCM")
+		}
+		current := reusable.samples[0]
+		if len(previous) != 0 && len(current) != 0 && cap(previous) >= len(current) {
+			if &previous[0] != &current[0] {
+				t.Fatal("sufficient sample storage was discarded")
+			}
+			reused = true
+		}
+		previous = current
+	}
+	if !reused {
+		t.Fatal("no successive frames reused sample storage")
+	}
 }
 
 // Decoding another FLAC block reuses PCM storage after the previous slice was consumed.

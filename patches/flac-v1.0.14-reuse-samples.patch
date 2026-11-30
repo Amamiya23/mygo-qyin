@@ -1,0 +1,63 @@
+diff --git a/frame/frame.go b/frame/frame.go
+index 34d4981..bfef301 100644
+--- a/frame/frame.go
++++ b/frame/frame.go
+@@ -102,6 +102,14 @@ func Parse(r io.Reader) (frame *Frame, err error) {
+ //
+ // ref: https://www.xiph.org/flac/format.html#interchannel
+ func (frame *Frame) Parse() error {
++	return frame.ParseWithSampleBuffers(nil)
++}
++
++// ParseWithSampleBuffers decodes like Parse, reusing the caller's sample buffer
++// for each channel where available. It stores the resulting slices back in
++// buffers. Use separate storage for each channel, and finish reading a frame
++// before passing the same buffers to the next one.
++func (frame *Frame) ParseWithSampleBuffers(buffers [][]int32) error {
+ 	// Parse subframes.
+ 	frame.Subframes = make([]*Subframe, frame.Channels.Count())
+ 	var err error
+@@ -123,10 +131,17 @@ func (frame *Frame) Parse() error {
+ 		}
+ 
+ 		// Parse subframe.
+-		frame.Subframes[channel], err = frame.parseSubframe(frame.br, bps)
++		var samples []int32
++		if channel < len(buffers) {
++			samples = buffers[channel]
++		}
++		frame.Subframes[channel], err = frame.parseSubframe(frame.br, bps, samples)
+ 		if err != nil {
+ 			return err
+ 		}
++		if channel < len(buffers) {
++			buffers[channel] = frame.Subframes[channel].Samples
++		}
+ 	}
+ 
+ 	// Inter-channel correlation of subframe samples.
+diff --git a/frame/subframe.go b/frame/subframe.go
+index b906609..95ba9c9 100644
+--- a/frame/subframe.go
++++ b/frame/subframe.go
+@@ -27,7 +27,7 @@ type Subframe struct {
+ 
+ // parseSubframe reads and parses the header, and the audio samples of a
+ // subframe.
+-func (frame *Frame) parseSubframe(br *bits.Reader, bps uint) (subframe *Subframe, err error) {
++func (frame *Frame) parseSubframe(br *bits.Reader, bps uint, samples []int32) (subframe *Subframe, err error) {
+ 	// Parse subframe header.
+ 	subframe = new(Subframe)
+ 	if err = subframe.parseHeader(br); err != nil {
+@@ -38,7 +38,10 @@ func (frame *Frame) parseSubframe(br *bits.Reader, bps uint) (subframe *Subframe
+ 
+ 	// Decode subframe audio samples.
+ 	subframe.NSamples = int(frame.BlockSize)
+-	subframe.Samples = make([]int32, 0, subframe.NSamples)
++	if cap(samples) < subframe.NSamples {
++		samples = make([]int32, 0, subframe.NSamples)
++	}
++	subframe.Samples = samples[:0]
+ 	switch subframe.Pred {
+ 	case PredConstant:
+ 		err = subframe.decodeConstant(br, bps)
