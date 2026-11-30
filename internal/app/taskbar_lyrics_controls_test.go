@@ -251,3 +251,70 @@ func TestTaskbarLyricsControlsFrames(t *testing.T) {
 		})
 	}
 }
+
+// Taskbar controls only attach tooltips to song title and artist text when they overflow.
+func TestTaskbarLyricsControlsTooltipOnlyOnOverflow(t *testing.T) {
+	a, d := taskbarControlsFixture()
+	d.controlsOpen = true
+
+	shortTrack := qqmusic.Track{
+		ID:       101,
+		Name:     "至少还有你",
+		Artists:  []qqmusic.Artist{{Name: "林忆莲"}},
+		Duration: 274000,
+	}
+	longTrack := qqmusic.Track{
+		ID:       102,
+		Name:     `陪你度过漫长岁月 ("陪安东尼度过漫长岁月"电影主题曲)`,
+		Artists:  []qqmusic.Artist{{Name: "陈奕迅"}, {Name: "王菲"}, {Name: "林忆莲"}, {Name: "张学友"}, {Name: "周杰伦"}},
+		Duration: 242000,
+	}
+
+	hasTooltipPopup := func(tt *ui.Tester) bool {
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleTooltip {
+				return true
+			}
+		}
+		return false
+	}
+
+	hoverAndCheck := func(tt *ui.Tester, target string, wantTooltip bool) {
+		t.Helper()
+		r, ok := tt.Find(target)
+		if !ok {
+			t.Fatalf("cannot find %q", target)
+		}
+		info, ok := tt.Access(target)
+		if !ok {
+			t.Fatalf("cannot access %q", target)
+		}
+		if wantTooltip && info.Description != target {
+			t.Fatalf("%q access description = %q, want %q", target, info.Description, target)
+		}
+		if !wantTooltip && info.Description != "" {
+			t.Fatalf("%q unexpectedly had tooltip description %q", target, info.Description)
+		}
+		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.Advance(time.Second)
+		tt.Frame()
+		if got := hasTooltipPopup(tt); got != wantTooltip {
+			t.Fatalf("hovering %q tooltip visible = %v, want %v", target, got, wantTooltip)
+		}
+		tt.Move(-10, -10)
+		tt.Frame()
+	}
+
+	a.pl.Cue([]qqmusic.Track{shortTrack})
+	tt := ui.NewTester(d.controlsView, taskbarControlsWidth, taskbarControlsHeight)
+	tt.Frame()
+	tt.Frame()
+	hoverAndCheck(tt, shortTrack.Name, false)
+	hoverAndCheck(tt, shortTrack.ArtistNames(), false)
+
+	a.pl.Cue([]qqmusic.Track{longTrack})
+	tt.Frame()
+	tt.Frame()
+	hoverAndCheck(tt, longTrack.Name, true)
+	hoverAndCheck(tt, longTrack.ArtistNames(), true)
+}

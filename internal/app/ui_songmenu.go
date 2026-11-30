@@ -61,19 +61,29 @@ func (a *app) songItems(tr *qqmusic.Track, pid int64) func(m *ui.Menu) {
 			copyText(tr.URL())
 		}
 		// Its artists' and album's pages, those NetEase has.
-		linked := tr.Album.ID != 0
+		var artists []qqmusic.Artist
 		for _, ar := range tr.Artists {
-			linked = linked || ar.ID != 0
-		}
-		if linked {
-			m.Separator()
-		}
-		for _, ar := range tr.Artists {
-			if ar.ID != 0 && m.Item("查看歌手："+ar.Name).Chosen() {
-				a.openArtist(ar.ID)
+			if ar.ID != 0 {
+				artists = append(artists, ar)
 			}
 		}
-		if tr.Album.ID != 0 && m.Item("查看专辑："+tr.Album.Name).Chosen() {
+		if len(artists) > 0 || tr.Album.ID != 0 {
+			m.Separator()
+		}
+		if len(artists) == 1 {
+			if m.Item("查看歌手").Chosen() {
+				a.openArtist(artists[0].ID)
+			}
+		} else if len(artists) > 1 {
+			m.Submenu("查看歌手", func(m *ui.Menu) {
+				for _, ar := range artists {
+					if m.Item(ar.Name).Chosen() {
+						a.openArtist(ar.ID)
+					}
+				}
+			})
+		}
+		if tr.Album.ID != 0 && m.Item("查看专辑").Chosen() {
 			a.openPage(route{page: pageAlbum, id: tr.Album.ID})
 		}
 		a.playlistItems(m, tr, pid)

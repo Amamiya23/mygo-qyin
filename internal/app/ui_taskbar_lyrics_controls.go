@@ -54,10 +54,21 @@ func (d *taskbarLyrics) controlsView(c *ui.Context) {
 					ui.Icon(c, iconNote).Size(24, 24).TextColor(muted)
 				}
 			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, tr.Name).FontSize(14).FontWeight(600).LineHeight(1.15).SingleLine().Tooltip(tr.Name)
+			info := ui.Column(c).Bind(&d.controlsInfo).Grow(1).MinWidth(0).Gap(4)
+			avail := d.controlsInfo.Bounds(c).W
+			if avail <= 0 {
+				avail = taskbarControlsWidth - 220
+			}
+			info.Children(func() {
+				title := ui.Text(c, tr.Name).FontSize(14).FontWeight(600).LineHeight(1.15).SingleLine()
+				if singleLineOverflows(c, tr.Name, 14, 600, avail) {
+					title.Tooltip(tr.Name)
+				}
 				artist := tr.ArtistNames()
-				ui.Text(c, artist).FontSize(13).LineHeight(1.15).TextColor(muted).SingleLine().Tooltip(artist)
+				sub := ui.Text(c, artist).FontSize(13).LineHeight(1.15).TextColor(muted).SingleLine()
+				if singleLineOverflows(c, artist, 13, 0, avail) {
+					sub.Tooltip(artist)
+				}
 			})
 			ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 				iconButton(c.Key("previous"), iconPrev, 18, text, "上一首", playerSurface).Size(28, 28).Shrink(0).
@@ -80,4 +91,12 @@ func (d *taskbarLyrics) controlsView(c *ui.Context) {
 			})
 		})
 	})
+}
+
+func singleLineOverflows(c *ui.Context, text string, size float32, weight int, avail float32) bool {
+	if text == "" || avail <= 0 {
+		return false
+	}
+	w, _ := c.MeasureText(0, ui.Span{Text: text, Font: c.Theme().Font, Size: size, Weight: weight})
+	return w > avail+0.5
 }

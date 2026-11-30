@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,6 +80,90 @@ func TestSongMenuOnRightClick(t *testing.T) {
 	}
 	if a.pl.Current() != nil {
 		t.Error("the right click played the song")
+	}
+}
+
+// Song context menus keep artist and album labels fixed in width while still
+// navigating to a single artist, any artist in a multi-artist submenu, or the album.
+func TestSongMenuArtistAndAlbumNavigation(t *testing.T) {
+	const (
+		artistOneID = 101
+		artistTwoID = 102
+		albumID     = 201
+		longAlbum   = `陪你度过漫长岁月 ("陪安东尼度过漫长岁月"电影主题曲)`
+	)
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.artists[artistOneID] = &artistData{profile: &qqmusic.ArtistProfile{Artist: qqmusic.Artist{ID: artistOneID, Name: "陈奕迅"}}}
+	a.artists[artistTwoID] = &artistData{profile: &qqmusic.ArtistProfile{Artist: qqmusic.Artist{ID: artistTwoID, Name: "王菲"}}}
+	a.albums[albumID] = &albumData{album: &qqmusic.AlbumProfile{Album: qqmusic.Album{ID: albumID, Name: longAlbum}}}
+
+	single := qqmusic.Track{
+		ID:       1,
+		Name:     "陪你度过漫长岁月",
+		Artists:  []qqmusic.Artist{{ID: artistOneID, Name: "陈奕迅"}},
+		Album:    qqmusic.Album{ID: albumID, Name: longAlbum},
+		Duration: 200000,
+	}
+	collab := qqmusic.Track{
+		ID:       2,
+		Name:     "因为爱情",
+		Artists:  []qqmusic.Artist{{ID: artistOneID, Name: "陈奕迅"}, {ID: artistTwoID, Name: "王菲"}},
+		Album:    qqmusic.Album{ID: albumID, Name: longAlbum},
+		Duration: 200000,
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			ui.Button(c, single.Name).ContextMenu(a.songItems(&single, 0))
+			ui.Button(c, collab.Name).ContextMenu(a.songItems(&collab, 0))
+		})
+	}, 600, 400)
+	tt.Frame()
+
+	// Single artist and album use fixed labels without embedding names.
+	if err := tt.RightClick(single.Name); err != nil {
+		t.Fatal(err)
+	}
+	menu := tt.Menu()
+	if !slices.Contains(menu, "查看歌手") || !slices.Contains(menu, "查看专辑") {
+		t.Fatalf("missing fixed artist/album items in menu %q", menu)
+	}
+	for _, label := range menu {
+		if strings.Contains(label, "陈奕迅") || strings.Contains(label, longAlbum) {
+			t.Fatalf("top-level menu label %q embedded artist or album name", label)
+		}
+	}
+	if err := tt.ChooseMenuItem("查看歌手"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if want := (route{page: pageArtist, id: artistOneID}); a.route != want {
+		t.Fatalf("route after 查看歌手 = %+v, want %+v", a.route, want)
+	}
+
+	if err := tt.RightClick(single.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("查看专辑"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if want := (route{page: pageAlbum, id: albumID}); a.route != want {
+		t.Fatalf("route after 查看专辑 = %+v, want %+v", a.route, want)
+	}
+
+	// Multiple artists open via a submenu under "查看歌手".
+	if err := tt.RightClick(collab.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("查看歌手", "王菲"); err != nil {
+		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
+	}
+	tt.Frame()
+	if want := (route{page: pageArtist, id: artistTwoID}); a.route != want {
+		t.Fatalf("route after 查看歌手 -> 王菲 = %+v, want %+v", a.route, want)
 	}
 }
 
