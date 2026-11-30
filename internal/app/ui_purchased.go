@@ -26,10 +26,65 @@ var (
 type purchasedData struct {
 	songs      []qqmusic.Track
 	albums     []qqmusic.AlbumProfile
+	nextOffset int
 	page       paged
 	syncedAt   time.Time
 	stale      bool
 	refreshing bool
+}
+
+func dedupePurchasedAlbums(dst, src []qqmusic.AlbumProfile) []qqmusic.AlbumProfile {
+	seenID := make(map[int64]struct{}, len(dst)+len(src))
+	seenMID := make(map[string]struct{}, len(dst)+len(src))
+	out := make([]qqmusic.AlbumProfile, 0, len(dst)+len(src))
+	add := func(al qqmusic.AlbumProfile) {
+		if al.ID > 0 {
+			if _, ok := seenID[al.ID]; ok {
+				return
+			}
+			seenID[al.ID] = struct{}{}
+		} else if al.MID != "" {
+			if _, ok := seenMID[al.MID]; ok {
+				return
+			}
+			seenMID[al.MID] = struct{}{}
+		}
+		out = append(out, al)
+	}
+	for _, al := range dst {
+		add(al)
+	}
+	for _, al := range src {
+		add(al)
+	}
+	return out
+}
+
+func dedupePurchasedSongs(dst, src []qqmusic.Track) []qqmusic.Track {
+	seenID := make(map[int64]struct{}, len(dst)+len(src))
+	seenMID := make(map[string]struct{}, len(dst)+len(src))
+	out := make([]qqmusic.Track, 0, len(dst)+len(src))
+	add := func(tr qqmusic.Track) {
+		if tr.ID > 0 {
+			if _, ok := seenID[tr.ID]; ok {
+				return
+			}
+			seenID[tr.ID] = struct{}{}
+		} else if tr.MID != "" {
+			if _, ok := seenMID[tr.MID]; ok {
+				return
+			}
+			seenMID[tr.MID] = struct{}{}
+		}
+		out = append(out, tr)
+	}
+	for _, tr := range dst {
+		add(tr)
+	}
+	for _, tr := range src {
+		add(tr)
+	}
+	return out
 }
 
 func (a *app) loadPurchased(tab int, again bool) {
@@ -57,6 +112,7 @@ func (a *app) loadPurchasedWithCache(tab int, d *purchasedData) {
 	go func() {
 		if tab == purchasedSongs {
 			if songs, more, cachedAt, ok := cache.LookupPurchasedSongs(uid); ok {
+				songs = dedupePurchasedSongs(nil, songs)
 				qqmusic.RememberTracks(songs)
 				a.post(func() {
 					if a.profile == nil || a.profile.UserID != uid || a.purchasedEpoch != epoch || a.purchased[tab] != d {
@@ -64,6 +120,7 @@ func (a *app) loadPurchasedWithCache(tab int, d *purchasedData) {
 					}
 					d.page.loading = false
 					d.songs = songs
+					d.nextOffset = len(songs)
 					d.page.loaded, d.page.more, d.page.err = true, more, ""
 					d.syncedAt = cachedAt
 					if time.Since(cachedAt) >= purchasedRefreshTTL {
@@ -75,6 +132,7 @@ func (a *app) loadPurchasedWithCache(tab int, d *purchasedData) {
 			}
 		} else {
 			if albums, more, cachedAt, ok := cache.LookupPurchasedAlbums(uid); ok {
+				albums = dedupePurchasedAlbums(nil, albums)
 				qqmusic.RememberAlbums(albums)
 				a.post(func() {
 					if a.profile == nil || a.profile.UserID != uid || a.purchasedEpoch != epoch || a.purchased[tab] != d {
@@ -82,6 +140,7 @@ func (a *app) loadPurchasedWithCache(tab int, d *purchasedData) {
 					}
 					d.page.loading = false
 					d.albums = albums
+					d.nextOffset = len(albums)
 					d.page.loaded, d.page.more, d.page.err = true, more, ""
 					d.syncedAt = cachedAt
 					if time.Since(cachedAt) >= purchasedRefreshTTL {
@@ -94,18 +153,23 @@ func (a *app) loadPurchasedWithCache(tab int, d *purchasedData) {
 		}
 		var songs []qqmusic.Track
 		var albums []qqmusic.AlbumProfile
+		var rawCount int
 		var more bool
 		var err error
 		var encoded []byte
 		if tab == purchasedSongs {
 			songs, more, err = readPurchasedSongs(purchasedLimit, 0)
 			if err == nil {
-				encoded, _ = player.MarshalPurchasedSongs(songs, more && len(songs) > 0)
+				rawCount = len(songs)
+				songs = dedupePurchasedSongs(nil, songs)
+				encoded, _ = player.MarshalPurchasedSongs(songs, more && rawCount > 0)
 			}
 		} else {
 			albums, more, err = readPurchasedAlbums(purchasedLimit, 0)
 			if err == nil {
-				encoded, _ = player.MarshalPurchasedAlbums(albums, more && len(albums) > 0)
+				rawCount = len(albums)
+				albums = dedupePurchasedAlbums(nil, albums)
+				encoded, _ = player.MarshalPurchasedAlbums(albums, more && rawCount > 0)
 			}
 		}
 		a.post(func() {
@@ -119,7 +183,8 @@ func (a *app) loadPurchasedWithCache(tab int, d *purchasedData) {
 			}
 			d.songs = songs
 			d.albums = albums
-			d.page.loaded, d.page.more = true, more && len(songs)+len(albums) > 0
+			d.nextOffset = rawCount
+			d.page.loaded, d.page.more = true, more && rawCount > 0
 			d.syncedAt = time.Now()
 			d.stale = false
 			if len(encoded) > 0 {
@@ -146,18 +211,27 @@ func (a *app) refreshPurchased(tab int, d *purchasedData) {
 	go func() {
 		var songs []qqmusic.Track
 		var albums []qqmusic.AlbumProfile
+		var rawCount int
 		var more bool
 		var err error
 		var encoded []byte
 		if tab == purchasedSongs {
 			songs, more, err = readPurchasedSongs(purchasedLimit, 0)
-			if err == nil && cache != nil {
-				encoded, _ = player.MarshalPurchasedSongs(songs, more && len(songs) > 0)
+			if err == nil {
+				rawCount = len(songs)
+				songs = dedupePurchasedSongs(nil, songs)
+				if cache != nil {
+					encoded, _ = player.MarshalPurchasedSongs(songs, more && rawCount > 0)
+				}
 			}
 		} else {
 			albums, more, err = readPurchasedAlbums(purchasedLimit, 0)
-			if err == nil && cache != nil {
-				encoded, _ = player.MarshalPurchasedAlbums(albums, more && len(albums) > 0)
+			if err == nil {
+				rawCount = len(albums)
+				albums = dedupePurchasedAlbums(nil, albums)
+				if cache != nil {
+					encoded, _ = player.MarshalPurchasedAlbums(albums, more && rawCount > 0)
+				}
 			}
 		}
 		a.post(func() {
@@ -167,7 +241,8 @@ func (a *app) refreshPurchased(tab int, d *purchasedData) {
 			}
 			d.songs = songs
 			d.albums = albums
-			d.page.loaded, d.page.more, d.page.err = true, more && len(songs)+len(albums) > 0, ""
+			d.nextOffset = rawCount
+			d.page.loaded, d.page.more, d.page.err = true, more && rawCount > 0, ""
 			d.syncedAt = time.Now()
 			d.stale = false
 			if cache != nil && len(encoded) > 0 {
@@ -191,16 +266,19 @@ func (a *app) morePurchased(tab int, d *purchasedData) {
 	if a.pl != nil {
 		cache = a.pl.Cache
 	}
-	offset := len(d.songs) + len(d.albums)
+	offset := max(d.nextOffset, len(d.songs)+len(d.albums))
 	go func() {
 		var songs []qqmusic.Track
 		var albums []qqmusic.AlbumProfile
+		var rawCount int
 		var more bool
 		var err error
 		if tab == purchasedSongs {
 			songs, more, err = readPurchasedSongs(purchasedLimit, offset)
+			rawCount = len(songs)
 		} else {
 			albums, more, err = readPurchasedAlbums(purchasedLimit, offset)
+			rawCount = len(albums)
 		}
 		a.post(func() {
 			if a.profile == nil || a.profile.UserID != uid || a.purchasedEpoch != epoch || a.purchased[tab] != d {
@@ -212,9 +290,10 @@ func (a *app) morePurchased(tab int, d *purchasedData) {
 				d.page.err = "已购音乐加载失败"
 				return
 			}
-			d.songs = append(d.songs, songs...)
-			d.albums = append(d.albums, albums...)
-			d.page.loaded, d.page.more = true, more && len(songs)+len(albums) > 0
+			d.songs = dedupePurchasedSongs(d.songs, songs)
+			d.albums = dedupePurchasedAlbums(d.albums, albums)
+			d.nextOffset = offset + rawCount
+			d.page.loaded, d.page.more = true, more && rawCount > 0
 			d.syncedAt = time.Now()
 			d.stale = false
 			if cache != nil {
