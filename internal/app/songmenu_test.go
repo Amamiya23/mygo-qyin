@@ -155,6 +155,92 @@ func TestSongMenuPlayNext(t *testing.T) {
 	}
 }
 
+func TestPlayNextToastAbovePlayerBar(t *testing.T) {
+	const playNext = "已设为下一首播放"
+	const added = "已添加到歌单"
+	const wide, narrow, height = 1240, 880, 800
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.route = route{page: pageDaily}
+	a.daily = []qqmusic.Track{{ID: 1, Name: "当前歌曲", Duration: 200000}, {ID: 2, Name: "推荐歌曲", Duration: 200000}}
+	a.pl.Cue(a.daily[:1])
+	a.pl.SetLyrics(nil)
+	out := audio.NewPlayer(&silence{})
+	defer out.Close()
+	a.pl.PlaybackFade = func() bool { return false }
+	a.pl.Attach(out)
+
+	tt := ui.NewTester(a.view, wide, height)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if err := tt.RightClick("推荐歌曲"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("下一首播放"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	order, at := a.pl.PlayOrder()
+	if len(order) != 2 || at != 0 || a.pl.Queue()[order[1]].ID != 2 {
+		t.Fatalf("play next did not queue the recommendation: queue %v, order %v at %d", a.pl.Queue(), order, at)
+	}
+
+	bounds := func(title string) ui.Rect {
+		t.Helper()
+		msg, ok := tt.AccessByRole(ui.RoleStatus, title)
+		if !ok {
+			t.Fatalf("toast %q missing", title)
+		}
+		return msg.Bounds
+	}
+	checkPlacement := func(title string, center, bottom float64) ui.Rect {
+		t.Helper()
+		b := bounds(title)
+		if math.Abs(float64(b.X+b.W/2)-center) > 1 || math.Abs(float64(b.Y+b.H)-bottom) > 1 {
+			t.Errorf("toast %q bounds %v; want center x %.1f and bottom %.1f", title, b, center, bottom)
+		}
+		return b
+	}
+	checkPlacement(playNext, (wide+sidebarWidth)/2, height-playerBarHeight-12)
+
+	tt.SetSize(narrow, height)
+	checkPlacement(playNext, (narrow+sidebarWidth)/2, height-playerBarHeight-12)
+	a.toast = added
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	latest := checkPlacement(added, (narrow+sidebarWidth)/2, height-playerBarHeight-12)
+	if older := bounds(playNext); older.Y+older.H >= latest.Y {
+		t.Errorf("older toast %v overlaps newer toast %v", older, latest)
+	}
+
+	if err := tt.Click("播放/暂停"); err != nil {
+		t.Fatal(err)
+	}
+	if a.pl.Playing() {
+		t.Fatal("the player could not be paused while the toasts were showing")
+	}
+	slider, ok := tt.Find("播放进度")
+	if !ok {
+		t.Fatal("progress bar missing")
+	}
+	y := slider.Y + slider.H/2
+	tt.Press(slider.X+slider.W*0.25, y)
+	tt.Move(slider.X+slider.W*0.6, y)
+	tt.Release(slider.X+slider.W*0.6, y)
+	if pos := a.pl.Position(); pos < 110*time.Second || pos > 130*time.Second {
+		t.Errorf("dragging the progress bar with a toast showing seeked to %v, want about 2m", pos)
+	}
+
+	a.nowPlaying = true
+	tt.Frame()
+	tt.Advance(time.Second)
+	checkPlacement(added, narrow/2, height-24)
+	tt.Move(0, 0)
+	tt.Advance(4 * time.Second)
+	if _, ok := tt.AccessByRole(ui.RoleStatus, added); ok {
+		t.Error("toast did not expire after moving to its fallback position")
+	}
+}
+
 // Unplayable songs cannot be inserted through their context menu.
 func TestSongMenuPlayNextUnavailable(t *testing.T) {
 	a := newTestApp()

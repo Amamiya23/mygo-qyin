@@ -462,15 +462,26 @@ func qualityBadge(c *ui.Context, st *qqmusic.Stream) {
 // stageBar is the slim bar along the foot of the stage: what plays, where
 // it is, and the controls.
 func (a *app) stageBar(c *ui.Context, tr *qqmusic.Track, art *artwork, accent ui.Color) {
+	const scrubHeight, coverSize, infoGap = 14, 44, 12
 	pl := a.pl
+	bmp := bitmap(art)
 	ui.Column(c).Padding(0, 48, 28, 48).Gap(10).Children(func() {
-		a.npRise(a.scrubber(c.Key("stage-scrub"), &a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14, accent.Mix(white, 0.35)), 2)
+		scrub := a.npRise(a.scrubber(c.Key("stage-scrub"), &a.npScrub, white.Alpha(0.18), white.Alpha(0.9), scrubHeight, accent.Mix(white, 0.35)), 2)
+		if a.npOpen {
+			titleX := float32(0)
+			if bmp != nil {
+				titleX = coverSize + infoGap
+			}
+			// The visible track sits inside the slider. Leave pageGap
+			// above the track at rest, with the toast aligned to the title.
+			c.SetToastAnchor(scrub, titleX, pageGap-(scrubHeight-4)/2)
+		}
 		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
-				if bmp := bitmap(art); bmp != nil {
-					cov := a.npMorph(c, ui.Box(c.Key(tr.ID)).Size(44, 44))
+			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(infoGap).AlignItems(ui.Center).Children(func() {
+				if bmp != nil {
+					cov := a.npMorph(c, ui.Box(c.Key(tr.ID)).Size(coverSize, coverSize))
 					in := artIn(cov, bmp)
-					cov.Children(func() { artImage(c, bmp, a.npRadius(c, 8, 44), in) })
+					cov.Children(func() { artImage(c, bmp, a.npRadius(c, 8, coverSize), in) })
 				}
 				a.npRise(ui.Row(c).Shrink(1).MinWidth(0).Gap(12).AlignItems(ui.Center), 3).Children(func() {
 					ui.Column(c).Shrink(1).MinWidth(0).Gap(2).Children(func() {

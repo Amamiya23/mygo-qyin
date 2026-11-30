@@ -343,16 +343,59 @@ func (p toastParts) CloseButton() *node {
 	return b
 }
 
+type toastPlacement struct {
+	anchor       *node
+	place        func(*node, toastPlacement) // set only by SetToastAnchor
+	left, bottom float32
+	set          bool
+}
+
+// SetToastInsets sets the left and bottom insets, in DIPs, of the default
+// toast viewport for the current build pass. Zero puts an edge flush with
+// the window. ToastViewportBase controls its own placement.
+func (c *Context) SetToastInsets(left, bottom float32) {
+	if raw := c.build(); raw != nil {
+		raw.toastPlacement = toastPlacement{left: max(0, left), bottom: max(0, bottom), set: true}
+	}
+}
+
+// SetToastAnchor aligns the default toast stack left above an element in
+// the current build pass. left is the horizontal inset from the anchor's
+// left edge; gap is the space above it, both in DIPs.
+func (c *Context) SetToastAnchor(anchor Element, left, gap float32) {
+	if raw := c.build(); raw != nil {
+		if n := anchor.nodeFor(raw.rt); n != nil {
+			raw.toastPlacement = toastPlacement{anchor: n, place: placeAnchoredToasts, left: max(0, left), bottom: max(0, gap), set: true}
+		}
+	}
+}
+
+func placeAnchoredToasts(viewport *node, pos toastPlacement) {
+	viewport.AttachTo(pos.anchor, AnchorTopLeft, AnchorBottomLeft).
+		Margin(0, 0, pos.bottom, pos.left).AlignItems(Start)
+}
+
 // buildToasts builds the toasts with the theme's look, unless the view
 // built them with ToastViewportBase.
 func (rt *engine) buildToasts(c *context) {
 	t := c.theme
 	fill, text := t.inverse()
 	toastViewport(c, false, func(viewport *node, toasts []Toast) {
-		viewport.Bottom(t.Space(6)).AlignItems(Center).Gap(t.Space(2))
+		pos := c.toastPlacement
+		maxWidth := c.w - t.Space(12)
+		viewport.Gap(t.Space(2))
+		if pos.place != nil {
+			pos.place(viewport, pos)
+		} else {
+			if !pos.set {
+				pos.bottom = t.Space(6)
+			}
+			viewport.Left(pos.left).Bottom(pos.bottom).AlignItems(Center)
+			maxWidth -= pos.left
+		}
 		for _, ts := range toasts {
 			p := coreToastBase(c, ts)
-			box := p.Root.Row().AlignItems(Center).Gap(t.Space(4)).Padding(t.Space(2.5), t.Space(4)).Radius(t.Space(2)).MaxWidth(c.w - t.Space(12)).
+			box := p.Root.Row().AlignItems(Center).Gap(t.Space(4)).Padding(t.Space(2.5), t.Space(4)).Radius(t.Space(2)).MaxWidth(maxWidth).
 				Background(fill).TextColor(text)
 			box.Shadow(0, 6, 20, 0, RGBA(0, 0, 0, 0.25))
 			// It fades in, and out at the end.

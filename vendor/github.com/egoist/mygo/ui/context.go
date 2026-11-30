@@ -37,6 +37,8 @@ type context struct {
 	overlay  *node
 	nextKey  any
 	keySet   bool
+
+	toastPlacement toastPlacement
 	// tree is the Tree being built, for its items.
 	tree *treeBuild
 	// buttons is how the buttons being built look, in a toolbar or a
@@ -129,6 +131,7 @@ func (c *context) reset(now time.Time, w, h float32) {
 	c.used = 0
 	c.now = now
 	c.w, c.h = w, h
+	c.toastPlacement = toastPlacement{}
 	c.theme = c.rt.defaultTheme()
 	c.window = c.theme
 	c.rt.lang = c.rt.host.locale()

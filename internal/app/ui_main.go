@@ -86,6 +86,7 @@ func (a *app) view(c *ui.Context) {
 				// positioned, they paint over it.
 				a.pageTop(c)
 				a.playerBar(c)
+				c.SetToastInsets(sidebarWidth, playerBarHeight+pageGap)
 			})
 		})
 		a.nowPlayingLayer(c, npOpen, npSettled)

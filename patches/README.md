@@ -15,6 +15,7 @@
 | `mygo-v0.10.0-render-resource-lifetime.patch` | 在预算压力下跨开关复用闲置遮罩，固定坐标裁剪保留可复用尺寸；D3D11 / GL / Metal 清理退场的临时纹理及离屏层，保留新版视频处理。 |
 | `mygo-v0.10.0-retained-text-colors.patch` | 为保留的 TextLayout 缓存原绘制元数据并增加逐 span 前景色覆盖，外部歌词逐字淡入及重复描边时复用整行 shaping 与静态绘制信息。 |
 | `mygo-v0.10.0-glyph-color-damage.patch` | 字形几何与 atlas 不变时，将单纯前景色变化的重绘区域细化到变化字形；保留原场景、字形顺序与绘制效果。 |
+| `mygo-v0.10.0-toast-insets.patch` | 允许按当前界面调整默认提示层的边距或锚点，让提示避开主界面和律动页的播放控件。 |
 
 v0.9.2 已包含上游 Tester 同名内联链接目标修复（#1488）和解析裁剪优化（#1489），
 因此移除 `tester-label-target`、`analytic-clip` 两份本地补丁。新版按后端能力处理
