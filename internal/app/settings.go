@@ -82,10 +82,10 @@ type settings struct {
 	// HotComments shows a song's hot comments in its quiet parts, in
 	// place of the lyrics (quietComment): the listener turns it on.
 	HotComments bool `json:"hotComments"`
-	// Fog fills Now Playing's backdrop with fog of the cover's color,
-	// rising and swelling with the bass: an experiment the listener turns
-	// on.
+	// Fog is the old backdrop switch, kept for settings saved before the selector.
 	Fog bool `json:"fog"`
+	// BackdropStyle selects how Now Playing paints the cover behind it.
+	BackdropStyle string `json:"backdropStyle,omitempty"`
 	// AppIcon is where the app's icon shows on macOS (appIcons); elsewhere
 	// it is always in the notification area.
 	AppIcon string `json:"appIcon"`
@@ -167,6 +167,34 @@ func (s settings) progressEffect() string {
 func (s *settings) setProgressEffect(effect string) {
 	s.ProgressEffect = effect
 	s.Smoke = effect == progressSmoke
+}
+
+const (
+	backdropFrosted = "frosted"
+	backdropFlow    = "flow"
+	backdropFog     = "fog"
+)
+
+var backdropStyles = []struct{ id, label string }{
+	{backdropFrosted, "关闭"},
+	{backdropFlow, "流光"},
+	{backdropFog, "烟雾"},
+}
+
+func (s settings) backdropStyle() string {
+	switch s.BackdropStyle {
+	case backdropFrosted, backdropFlow, backdropFog:
+		return s.BackdropStyle
+	}
+	if s.Fog {
+		return backdropFog
+	}
+	return backdropFrosted
+}
+
+func (s *settings) setBackdropStyle(style string) {
+	s.BackdropStyle = style
+	s.Fog = style == backdropFog
 }
 
 func settingsPath() (string, error) {

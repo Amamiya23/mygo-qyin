@@ -117,7 +117,7 @@ func TestSettingsNavigationRestoresScroll(t *testing.T) {
 	tt.Frame()
 	tt.Scroll(1000, 550, 0, 500)
 	tt.Frame()
-	control, controlAt := visibleNavigationItem(t, tt, []string{"更改缓存目录", "选择进度条特效", "烟雾背景"})
+	control, controlAt := visibleNavigationItem(t, tt, []string{"更改缓存目录", "选择进度条特效", "选择动态背景"})
 	for range 2 {
 		tt.Key(0, ui.KeyBack)
 		tt.Frame()
@@ -185,7 +185,7 @@ func TestSettingsFeedbackOpensIssues(t *testing.T) {
 			tt.Frame()
 			tt.Scroll(float32(host.width)/2, 550, 0, 2000)
 			tt.Frame()
-			if err := tt.Click("GitHub Issues"); err != nil {
+			if err := tt.Click("打开问题反馈"); err != nil {
 				t.Fatal(err)
 			}
 			if urls := tt.OpenedURLs(); len(urls) != 1 || urls[0] != "https://github.com/Amamiya23/mygo-qyin/issues" {

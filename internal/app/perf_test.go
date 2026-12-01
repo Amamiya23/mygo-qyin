@@ -326,6 +326,37 @@ func TestBackdropFadeEnds(t *testing.T) {
 	}
 }
 
+// Flow requests frames through the pause glide and stops on rest or when motion is disabled.
+func TestBackdropFlowFrameBudget(t *testing.T) {
+	var bd backdropCache
+	now := time.Unix(10, 0)
+	if bd.stepFlow(now, false, true) {
+		t.Fatal("paused flow requested a frame")
+	}
+	now = now.Add(backdropFrame)
+	if !bd.stepFlow(now, true, true) || bd.speed <= 0 || bd.speed >= 1 {
+		t.Fatalf("playing flow did not ease in, speed = %g", bd.speed)
+	}
+	now = now.Add(backdropFrame)
+	if !bd.stepFlow(now, false, true) {
+		t.Fatal("flow stopped without gliding")
+	}
+	for range 120 {
+		now = now.Add(backdropFrame)
+		bd.stepFlow(now, false, true)
+	}
+	drift := bd.drift
+	if bd.stepFlow(now.Add(backdropFrame), false, true) || bd.speed != 0 || bd.drift != drift {
+		t.Fatal("flow kept moving after the pause glide")
+	}
+	now = now.Add(2 * backdropFrame)
+	bd.stepFlow(now, true, true)
+	drift = bd.drift
+	if bd.stepFlow(now.Add(backdropFrame), true, false) || bd.speed != 0 || bd.drift != drift {
+		t.Fatal("flow kept moving with motion disabled")
+	}
+}
+
 // The squiggly seekbar stops continuous frames after pausing or when reduced motion is requested.
 func TestSquigglyFrameBudget(t *testing.T) {
 	a := newTestApp()

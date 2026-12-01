@@ -390,9 +390,24 @@ func (a *app) settingsContent(c *ui.Context) {
 	})
 
 	group("实验性功能", func() {
-		row("烟雾背景", "播放页的背景化作封面色调的烟雾，缓缓升起，随低音起伏；仍在打磨，会多用一些电量", func() {
-			if ui.Switch(c.Key("fog"), &s.Fog).Label("烟雾背景").Changed() {
-				a.changed()
+		row("动态背景", "流光让封面色块缓慢流动，烟雾随低音起伏。播放时会多用一些电量。", func() {
+			style := s.backdropStyle()
+			chosen := backdropStyles[0].label
+			labels := make([]string, len(backdropStyles))
+			for i, option := range backdropStyles {
+				labels[i] = option.label
+				if option.id == style {
+					chosen = option.label
+				}
+			}
+			if ui.Select(c.Key("backdrop-style"), &chosen, labels).Label("选择动态背景").Width(150).Changed() {
+				for _, option := range backdropStyles {
+					if option.label == chosen {
+						s.setBackdropStyle(option.id)
+					}
+				}
+				s.save()
+				a.redraw()
 			}
 		})
 	})
@@ -425,7 +440,7 @@ func (a *app) settingsContent(c *ui.Context) {
 		}
 		row("问题反馈", "", func() {
 			services := c.Services()
-			ui.Button(c.Key("feedback"), "GitHub Issues").OnClick(func() {
+			ui.Button(c.Key("feedback"), "打开").Label("打开问题反馈").OnClick(func() {
 				services.OpenURL("https://github.com/Amamiya23/mygo-qyin/issues")
 			})
 		})

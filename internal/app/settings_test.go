@@ -314,6 +314,51 @@ func TestProgressEffectSettings(t *testing.T) {
 	}
 }
 
+// The backdrop menu migrates legacy Fog and saves both fields for every selection.
+func TestSettingsBackdropStyle(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	if got := a.settings.backdropStyle(); got != backdropFrosted {
+		t.Fatalf("default backdrop = %q, want %q", got, backdropFrosted)
+	}
+	for _, saved := range []string{`{"fog":true}`, `{"fog":true,"backdropStyle":"unknown"}`} {
+		var legacy settings
+		if err := json.Unmarshal([]byte(saved), &legacy); err != nil {
+			t.Fatal(err)
+		}
+		if got := legacy.backdropStyle(); got != backdropFog {
+			t.Fatalf("%s resolved to %q, want %q", saved, got, backdropFog)
+		}
+	}
+	a.settings.Fog = true
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	tt := ui.NewTester(a.settingsView, 900, 2000)
+	for _, choice := range []struct{ label, style string }{
+		{"流光", backdropFlow}, {"烟雾", backdropFog}, {"关闭", backdropFrosted},
+	} {
+		if err := tt.Click("选择动态背景"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.Click(choice.label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		b, err := os.ReadFile(a.settings.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var restored settings
+		if err := json.Unmarshal(b, &restored); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []settings{a.settings, restored} {
+			if s.BackdropStyle != choice.style || s.Fog != (choice.style == backdropFog) {
+				t.Fatalf("after choosing %q, style = %q, fog = %t", choice.label, s.BackdropStyle, s.Fog)
+			}
+		}
+	}
+}
+
 func TestHiResSettingsPersist(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()

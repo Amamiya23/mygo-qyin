@@ -85,6 +85,10 @@ func (a *app) nowPlayingLayer(c *ui.Context, open, settled bool) {
 	if t <= 0 && !open && was <= 0 || a.pl.Current() == nil {
 		// Closed: nothing to paint or click.
 		layer.Invisible()
+		if a.backdropCache.style != backdropFog {
+			// Drop the full-resolution backdrop when the page is no longer visible.
+			a.backdropCache.canvas, a.backdropCache.before = nil, nil
+		}
 		a.queueAt, a.wallState.track = -1, 0
 		return
 	}
