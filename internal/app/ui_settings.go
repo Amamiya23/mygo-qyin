@@ -423,5 +423,11 @@ func (a *app) settingsContent(c *ui.Context) {
 				}
 			})
 		}
+		row("问题反馈", "", func() {
+			services := c.Services()
+			ui.Button(c.Key("feedback"), "GitHub Issues").OnClick(func() {
+				services.OpenURL("https://github.com/Amamiya23/mygo-qyin/issues")
+			})
+		})
 	})
 }

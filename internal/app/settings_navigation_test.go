@@ -167,6 +167,34 @@ func TestSettingsPageSpaceTogglesControl(t *testing.T) {
 	}
 }
 
+// Clicking feedback in either settings host opens the repository's Issues page.
+func TestSettingsFeedbackOpensIssues(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.route = route{page: pageSettings}
+	for _, host := range []struct {
+		name  string
+		view  func(*ui.Context)
+		width int
+	}{
+		{"main page", a.view, 1180},
+		{"settings window", a.settingsView, 560},
+	} {
+		t.Run(host.name, func(t *testing.T) {
+			tt := ui.NewTester(host.view, host.width, 720)
+			tt.Frame()
+			tt.Scroll(float32(host.width)/2, 550, 0, 2000)
+			tt.Frame()
+			if err := tt.Click("GitHub Issues"); err != nil {
+				t.Fatal(err)
+			}
+			if urls := tt.OpenedURLs(); len(urls) != 1 || urls[0] != "https://github.com/Amamiya23/mygo-qyin/issues" {
+				t.Fatalf("opened URLs = %v", urls)
+			}
+		})
+	}
+}
+
 // The directory picker must be attached to whichever window hosts settings.
 func TestCacheDirectoryPickerHost(t *testing.T) {
 	picker := pickCacheDirectory
