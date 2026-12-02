@@ -213,6 +213,18 @@ func (w *Window) initState(p *platform.WindowOptions) {
 	w.captureState()
 }
 
+// SaveStateOnSettle saves the window's StateKey state once its bounds
+// stop changing. It takes no action without a StateKey or in a browser.
+func (w *Window) SaveStateOnSettle() {
+	onMain(func() {
+		if w.stateKey == "" || w.native == nil || windowStates.cleared {
+			return
+		}
+		w.stateSavePending = true
+		w.stateChanged()
+	})
+}
+
 // stateChanged captures the window's state once it stopped changing.
 func (w *Window) stateChanged() {
 	if w.stateKey == "" {
@@ -222,7 +234,15 @@ func (w *Window) stateChanged() {
 		w.stateTimer.Reset(windowStateDelay)
 		return
 	}
-	w.stateTimer = time.AfterFunc(windowStateDelay, func() { postMain(w.captureState) })
+	w.stateTimer = time.AfterFunc(windowStateDelay, func() { postMain(w.settleState) })
+}
+
+func (w *Window) settleState() {
+	w.captureState()
+	if w.stateSavePending {
+		w.stateSavePending = false
+		saveWindowStates()
+	}
 }
 
 // captureState records the window's current state under its key.
@@ -272,6 +292,7 @@ func (w *Window) closeState() {
 		w.stateTimer.Stop()
 		w.stateTimer = nil
 	}
+	w.stateSavePending = false
 	w.captureState()
 	saveWindowStates()
 }

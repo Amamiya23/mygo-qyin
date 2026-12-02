@@ -19,4 +19,6 @@ func (w *Window) initState(p *platform.WindowOptions) {}
 
 func (w *Window) stateChanged() {}
 
+func (w *Window) SaveStateOnSettle() {}
+
 func (w *Window) closeState() {}

@@ -217,6 +217,7 @@ type WindowOptions struct {
 	// same key, for example at the next launch, gets them back as long as
 	// it would show on a connected display: they override X, Y, Width,
 	// Height, UseContentSize, Maximized and FullScreen.
+	// SaveStateOnSettle saves them while the window is open.
 	// App.ClearWindowStates forgets them.
 	StateKey string
 
@@ -396,8 +397,9 @@ type Window struct {
 	documentEdited  bool
 	// stateKey is WindowOptions.StateKey; stateTimer captures the state
 	// once it settled. Main thread only.
-	stateKey   string
-	stateTimer *time.Timer
+	stateKey         string
+	stateTimer       *time.Timer
+	stateSavePending bool
 
 	// trusted reports whether the current page may call bound methods.
 	// Main thread only.
