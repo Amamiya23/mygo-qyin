@@ -1,5 +1,23 @@
 # 更新日志
 
+## 0.6.0
+
+- Windows 新增任务栏缩略图播放控制栏
+- 重绘播放页面背景为磨砂玻璃质感，以解决 8 bit 屏幕色彩断层问题
+- 新增静默侧边栏更新入口
+- 优化视觉与列表交互体验
+- 修复桌面歌词在拖拽移动或调整大小后位置与尺寸未持久保存的问题
+- 升级 MyGo 至 v0.11.0，切换至上游 Windows D3D11 设备共享实现
+
+### 下载指南
+
+| 处理器架构 | Windows | macOS | Linux |
+| :--- | :--- | :--- | :--- |
+| amd64 | [安装包 .exe](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt-setup-0.6.0-amd64.exe) | [安装包 .dmg](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt-0.6.0-amd64.dmg) | [.deb](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt_0.6.0_amd64.deb) · [.tar.gz](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt-0.6.0-linux-amd64.tar.gz) |
+| arm64 | [安装包 .exe](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt-setup-0.6.0-arm64.exe) | [安装包 .dmg](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt-0.6.0-arm64.dmg) | [.deb](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt_0.6.0_arm64.deb) · [.tar.gz](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt-0.6.0-linux-arm64.tar.gz) |
+
+> Linux：Ubuntu / Debian 等支持 deb 的发行版选 `.deb`，其他发行版选 `.tar.gz`。
+
 ## 0.5.2
 
 - 优化提示气泡位置与样式：常规页、律动页与选歌页均避开底部播放栏与进度条，并采用贴合浅色、暗色及播放页深色背景的磨砂单行胶囊外观
