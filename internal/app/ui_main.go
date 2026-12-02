@@ -217,39 +217,53 @@ func (a *app) sidebar(c *ui.Context) {
 	}
 	// Where nothing in it takes the press, the sidebar moves the window, as
 	// the title bar it reaches up into would.
-	ui.Column(c).Fill().Padding(top, 14, 14, 14).Gap(4).DragWindow().Children(func() {
+	side := ui.Column(c).Fill().Padding(top, 14, 14, 14).Gap(4).DragWindow()
+	p := a.pal
+	fill := radixGray(p.dark, 4)
+	if a.settings.sidebarVibrancy() != mygo.VibrancyNone {
+		fill = a.sidebarSurface(c, p.hover.Alpha(0.85), 0.068)
+	}
+	glide := hoverGlide(c, side, fill, 8, 220*time.Millisecond, 0, 0)
+	side.Children(func() {
 		a.searchField(c)
 
-		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(4).Children(func() {
-			a.navItem(c, iconHome, "首页", route{page: pageHome})
-			a.navItem(c, iconDaily, "每日推荐", route{page: pageDaily})
-			a.navItem(c, iconRadio, "电台", route{page: pageFM})
-			a.navItem(c, iconCharts, "排行榜", route{page: pageCharts})
-			a.navItem(c, iconPurchased, "已购音乐", route{page: pagePurchased, tab: purchasedAlbums})
+		nav := ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(4)
+		allowHover := scrollHoverAllowed(c, nav, a.navScroll.Y)
+		nav.Children(func() {
+			a.navItem(c, iconHome, "首页", route{page: pageHome}, allowHover, glide)
+			a.navItem(c, iconDaily, "每日推荐", route{page: pageDaily}, allowHover, glide)
+			a.navItem(c, iconRadio, "电台", route{page: pageFM}, allowHover, glide)
+			a.navItem(c, iconCharts, "排行榜", route{page: pageCharts}, allowHover, glide)
+			a.navItem(c, iconPurchased, "已购音乐", route{page: pagePurchased, tab: purchasedAlbums}, allowHover, glide)
 			if a.searched.query != "" {
-				a.navItem(c, iconSearch, "搜索结果", a.searched)
+				a.navItem(c, iconSearch, "搜索结果", a.searched, allowHover, glide)
 			}
-			a.myPlaylists(c, "我的歌单", a.mine, true, &a.mineCollapsed)
-			a.myPlaylists(c, "收藏的歌单", a.saved, false, &a.savedCollapsed)
+			a.myPlaylists(c, "我的歌单", a.mine, true, &a.mineCollapsed, allowHover, glide)
+			a.myPlaylists(c, "收藏的歌单", a.saved, false, &a.savedCollapsed, allowHover, glide)
 		})
+		if glide.active || glide.anchor {
+			glide.clip, glide.hasClip = nav.LayoutBounds(), true
+		}
 
-		a.navItem(c, iconSettings, "设置", route{page: pageSettings})
-		a.accountRow(c)
+		a.sidebarUpdateButton(c)
+		a.navItem(c, iconSettings, "设置", route{page: pageSettings}, true, glide)
+		a.accountRow(c, glide)
 	})
 }
 
-func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route) {
+func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route, allowHover bool, glide *hoverGlideTarget) {
 	p := a.pal
 	selected := a.route.page == r.page && !a.nowPlaying
-	b := ui.ButtonBase(c.Key(label)).Height(34).PaddingX(9).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
-	a.styleSidebarItem(c, b, selected)
-	color := p.text
+	b := ui.ButtonBase(c.Key(label)).Height(34).PaddingX(9).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(label)
+	glide.row(b, selected, allowHover && b.Hovered())
+	fg := a.styleSidebarItem(c, b, selected, allowHover)
+	color := fg
 	if selected {
 		color = p.accent
 	}
 	b.Children(func() {
 		ui.Icon(c, icon).Size(17, 17).TextColor(color)
-		ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(p.text)
+		ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(fg)
 	})
 	if b.Clicked() {
 		if r.page == pageSettings {
@@ -262,7 +276,7 @@ func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route) {
 
 // styleSidebarItem gives navigation and playlists the same selection cue,
 // distinct from hover even over a colorful desktop material.
-func (a *app) styleSidebarItem(c *ui.Context, b ui.Element, selected bool) {
+func (a *app) styleSidebarItem(c *ui.Context, b ui.Element, selected, allowHover bool) ui.Color {
 	p := a.pal
 	solid := a.settings.sidebarVibrancy() == mygo.VibrancyNone
 	bg := ui.Transparent
@@ -275,16 +289,20 @@ func (a *app) styleSidebarItem(c *ui.Context, b ui.Element, selected bool) {
 			bg = radixSage(true, 4).Alpha(0.65)
 		}
 		bg = a.sidebarSurface(c, bg, 0.09)
-	case b.Hovered():
-		if solid {
-			bg = radixGray(p.dark, 4)
-		} else {
-			bg = a.sidebarSurface(c, p.hover.Alpha(0.45), 0.035)
-		}
 	}
 	// Keep the existing inset without drawing a frame around the selection.
-	b.Selected(selected).Border(1, ui.Transparent).
-		Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
+	b.Selected(selected).Border(1, ui.Transparent).Background(bg)
+	if selected {
+		return p.text
+	}
+	return sidebarForeground(b, p, p.muted.Mix(p.text, 0.22), allowHover)
+}
+
+func sidebarForeground(b ui.Element, p palette, resting ui.Color, allowHover bool) ui.Color {
+	if b.FocusVisible() || (allowHover && b.Hovered()) {
+		resting = p.text
+	}
+	return b.AnimateColor("fg", resting, ui.Animation{Duration: 120 * time.Millisecond})
 }
 
 // sidebarSurface lets the desktop's material show through quiet neutral

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"image/png"
@@ -163,8 +164,6 @@ func TestSettingsFrames(t *testing.T) {
 	if dir == "" {
 		t.Skip()
 	}
-	checks, downloads, checked := true, false, 0
-	defer fakeUpdater(&checks, &downloads, &checked)()
 	for _, dark := range []bool{false, true} {
 		for _, width := range []int{480, 560, 880} {
 			a := newTestApp()
@@ -179,7 +178,6 @@ func TestSettingsFrames(t *testing.T) {
 				pending := filepath.Join(t.TempDir(), "另一个磁盘")
 				a.settings.PendingCacheDir = &pending
 			}
-			a.updates = true
 			view, height := a.settingsView, 1400
 			if width == 880 {
 				a.cacheMoving = true
@@ -414,32 +412,11 @@ func TestQualityBadgeUsesActualStreamLevel(t *testing.T) {
 	}
 }
 
-// fakeUpdater swaps the update plugin's preferences for ones in memory,
-// counting the checks asked for, until the returned function puts them
-// back.
-func fakeUpdater(checks, downloads *bool, checked *int) func() {
-	check, getChecks, setChecks := checkForUpdates, updateChecks, setUpdateChecks
-	getDownloads, setDownloads, last := updateDownloads, setUpdateDownloads, lastUpdateCheck
-	checkForUpdates = func() { *checked++ }
-	updateChecks = func() bool { return *checks }
-	setUpdateChecks = func(on bool) { *checks = on }
-	updateDownloads = func() bool { return *downloads }
-	setUpdateDownloads = func(on bool) { *downloads = on }
-	lastUpdateCheck = func() time.Time { return time.Time{} }
-	return func() {
-		checkForUpdates, updateChecks, setUpdateChecks = check, getChecks, setChecks
-		updateDownloads, setUpdateDownloads, lastUpdateCheck = getDownloads, setDownloads, last
-	}
-}
-
-// Turning off checking for updates turns it off in the updater, and
-// installing updates without asking can't be turned on without it.
-func TestTurnOffUpdateChecks(t *testing.T) {
-	checks, downloads, checked := true, false, 0
-	defer fakeUpdater(&checks, &downloads, &checked)()
+// Turning off automatic checks saves the listener's choice for the next launch.
+func TestSettingsDisableAutomaticUpdateChecks(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.updates = true
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	tt := ui.NewTester(a.settingsView, 560, 2000)
 	tt.Frame()
 	// The row's title is labelled as its switch is: click the switch, at
@@ -454,36 +431,58 @@ func TestTurnOffUpdateChecks(t *testing.T) {
 		tt.Frame()
 	}
 	toggle("自动检查更新")
-	if checks {
-		t.Fatal("checks for updates still")
+	data, err := os.ReadFile(a.settings.path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	toggle("自动下载并安装")
-	if downloads {
-		t.Fatal("turned on installing updates without checking for them")
+	var saved settings
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
 	}
-	// It does turn on while the updater checks.
-	checks = true
-	tt.Frame()
-	toggle("自动下载并安装")
-	if !downloads {
-		t.Fatal("didn't turn on installing updates")
+	if a.settings.autoCheckUpdates() || saved.autoCheckUpdates() {
+		t.Fatal("automatic checks remained enabled")
+	}
+}
+
+// The old updater's opt-out carries over until the listener changes it in Settings.
+func TestSettingsKeepLegacyUpdateOptOut(t *testing.T) {
+	dir := t.TempDir()
+	const checked = "2026-11-30T00:00:00Z"
+	if err := os.WriteFile(filepath.Join(dir, "updater.json"),
+		[]byte(`{"automaticChecks":false,"automaticDownloads":true,"lastCheck":"`+checked+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := defaultSettings()
+	s.path = filepath.Join(dir, "settings.json")
+	s.readLegacyUpdateSettings()
+	if s.autoCheckUpdates() || s.LastUpdateCheck.Format(time.RFC3339) != checked {
+		t.Fatal("the legacy opt-out or successful check time was lost")
+	}
+	enabled := true
+	s.AutoCheckUpdates = &enabled
+	s.readLegacyUpdateSettings()
+	if !s.autoCheckUpdates() {
+		t.Fatal("the legacy opt-out overrode the new preference")
 	}
 }
 
 // 检查更新 in the settings checks for updates as the user asked.
-func TestCheckForUpdatesFromSettings(t *testing.T) {
-	checks, downloads, checked := true, false, 0
-	defer fakeUpdater(&checks, &downloads, &checked)()
+func TestSettingsCheckForUpdates(t *testing.T) {
+	enabled, check := updaterEnabled, updaterCheck
+	defer func() { updaterEnabled, updaterCheck = enabled, check }()
+	updaterEnabled = func() bool { return true }
+	updaterCheck = func(context.Context) (*updateRelease, error) { return &updateRelease{Version: "1.2.3"}, nil }
 	a := newTestApp()
+	posted := captureUpdatePosts(a)
 	a.settings = defaultSettings()
-	a.updates = true
 	a.profile = &qqmusic.Profile{UserID: 1}
 	tt := ui.NewTester(a.settingsView, 560, 2000)
 	tt.Frame()
 	if err := tt.Click("检查更新"); err != nil {
 		t.Fatal(err)
 	}
-	if checked != 1 {
-		t.Fatalf("checked %d times", checked)
+	runUpdatePost(t, posted)
+	if a.update.state != updateAvailable || a.settings.LastUpdateCheck.IsZero() {
+		t.Fatal("settings check did not publish the available release")
 	}
 }

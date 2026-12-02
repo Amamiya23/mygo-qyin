@@ -211,7 +211,7 @@ type app struct {
 	cacheDirError                 string // a directory selection that could not be applied
 	cacheMoving                   bool   // startup migration finishes before playback is restored
 	cacheMoveDone, cacheMoveTotal int64
-	updates                       bool // the update plugin is used (useUpdater)
+	update                        appUpdate
 
 	restored      bool // playback picked up where it was left
 	sessionWrites sessionWriter
@@ -336,9 +336,9 @@ func Run() error {
 		queueAt:    -1,
 		cacheUsed:  -1,
 	}
-	a.useUpdater()
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
+		a.startUpdateChecks()
 		a.settings.applyAppearance()
 		a.npPane = a.lyricsPaneChosen()
 		// Before the window: on Windows it lays out its content as it is

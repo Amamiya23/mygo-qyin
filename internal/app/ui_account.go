@@ -352,12 +352,14 @@ func (a *app) profileName() string {
 
 // accountRow sits at the foot of the sidebar: who is signed in, with a
 // dropdown to open their page or sign out, or a way to sign in.
-func (a *app) accountRow(c *ui.Context) {
+func (a *app) accountRow(c *ui.Context, glide *hoverGlideTarget) {
 	p := a.pal
 	b := ui.ButtonBase(c.Key("account")).Height(40).PaddingX(8).Gap(10).Radius(10).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
-	if b.Hovered() || a.accountOpen {
+	glide.row(b, a.accountOpen, b.Hovered())
+	if a.accountOpen {
 		b.Background(a.sidebarSurface(c, p.hover, 0.035))
 	}
+	fg := sidebarForeground(b, p, p.muted, true)
 	if a.profile == nil {
 		status := "未登录"
 		if a.accountRestore.loading {
@@ -367,9 +369,9 @@ func (a *app) accountRow(c *ui.Context) {
 		}
 		b.Label("账户").Expanded(a.accountOpen).Children(func() {
 			ui.Box(c).Size(26, 26).Radius(13).Background(p.press).Center().Children(func() {
-				ui.Icon(c, iconUser).Size(14, 14).TextColor(p.muted)
+				ui.Icon(c, iconUser).Size(14, 14).TextColor(fg)
 			})
-			ui.Text(c, status).FontSize(13).FontWeight(500).TextColor(p.muted).Grow(1)
+			ui.Text(c, status).FontSize(13).FontWeight(500).TextColor(fg).Grow(1)
 			ui.Icon(c, iconUpDown).Size(13, 13).TextColor(p.faint)
 		})
 		if b.Clicked() {
@@ -467,7 +469,7 @@ func (a *app) menuItem(c *ui.Context, icon *ui.SVG, label, shortcut string) ui.E
 // myPlaylists lists the listener's playlists under a header that opens
 // and closes them: those they made, if mine, with a button to make one
 // and a menu to rename them.
-func (a *app) myPlaylists(c *ui.Context, title string, lists []qqmusic.Playlist, mine bool, collapsed *bool) {
+func (a *app) myPlaylists(c *ui.Context, title string, lists []qqmusic.Playlist, mine bool, collapsed *bool, allowHover bool, glide *hoverGlideTarget) {
 	if len(lists) == 0 {
 		return
 	}
@@ -479,16 +481,14 @@ func (a *app) myPlaylists(c *ui.Context, title string, lists []qqmusic.Playlist,
 			*collapsed = !*collapsed
 		}
 		b.Expanded(!*collapsed)
-		if b.Hovered() {
-			b.Background(a.sidebarSurface(c, p.hover, 0.035))
-		}
+		fg := sidebarForeground(b, p, p.faint, allowHover)
 		b.Children(func() {
-			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.faint).Grow(1)
+			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(fg).Grow(1)
 			arrow := iconDown
 			if *collapsed {
 				arrow = iconForward
 			}
-			ui.Icon(c, arrow).Size(12, 12).TextColor(p.faint)
+			ui.Icon(c, arrow).Size(12, 12).TextColor(fg)
 		})
 		if mine && iconButton(c.Key("new"), iconPlus, 13, p.faint, "新建歌单").Size(26, 26).Radius(6).Clicked() {
 			a.newPlaylist(nil)
@@ -501,10 +501,11 @@ func (a *app) myPlaylists(c *ui.Context, title string, lists []qqmusic.Playlist,
 		pl := &lists[i]
 		selected := a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlaying
 		b := ui.ButtonBase(c.Key(pl.ID)).Height(34).PaddingX(7).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(pl.Name)
-		a.styleSidebarItem(c, b, selected)
+		glide.row(b, selected, allowHover && b.Hovered())
+		fg := a.styleSidebarItem(c, b, selected, allowHover)
 		b.Children(func() {
 			a.cover(c, pl.Cover(), 80, 22, 5)
-			ui.Text(c, pl.Name).FontSize(13).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, pl.Name).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
 		})
 		if mine && pl.SpecialType != 5 {
 			b.ContextMenu(func(m *ui.Menu) {

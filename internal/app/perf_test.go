@@ -15,6 +15,37 @@ import (
 	"lilt/internal/qqmusic"
 )
 
+// Scroll hover wakes once under a stationary pointer and stays idle after it settles or when scrolling off-pointer.
+func TestQuietHoverFrameBudget(t *testing.T) {
+	var state ui.ScrollState
+	builds := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		builds++
+		ui.Column(c).Fill().Children(func() {
+			scroll := ui.Scroll(c).Size(200, 150).TrackScroll(&state)
+			scrollHoverAllowed(c, scroll, state.Y)
+			scroll.Children(func() { ui.Box(c).Height(500) })
+		})
+	}, 300, 240)
+
+	tt.Move(40, 40)
+	tt.Scroll(40, 40, 0, 80)
+	scrolled := builds
+	tt.Advance(2 * scrollHoverQuiet)
+	if builds != scrolled+1 || tt.FramePending() {
+		t.Fatalf("hover quiet period caused %d builds, pending=%v", builds-scrolled, tt.FramePending())
+	}
+
+	tt.Move(240, 200)
+	state.Y = 100
+	tt.Frame()
+	offPointer := builds
+	tt.Advance(2 * scrollHoverQuiet)
+	if builds != offPointer || tt.FramePending() {
+		t.Fatal("scrolling off-pointer scheduled another frame")
+	}
+}
+
 // The turning daily record used to stay cached because only its backdrop requested frames.
 func TestDailyRecordFrameBudget(t *testing.T) {
 	a := newTestApp()

@@ -613,23 +613,24 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 	}
 	var active ui.Element
 	seeked := false
+	allowHover := scrollHoverAllowed(c, scroll, a.lyricScroll.Y+lag)
 	scroll.Children(func() {
 		ui.Column(c).Gap(6).Translate(0, -lag).Children(func() {
 			for i, l := range lines {
 				line := ui.ButtonBase(c.Key(i)).Column().AlignItems(ui.Start).Padding(10, 12).Radius(12).Gap(6).FocusRing(false).Label(l.Text)
 				on := i == cur
 				alpha := float32(0.28)
-				if on {
+				switch {
+				case on:
 					alpha = 1
-				} else if line.Hovered() {
-					alpha = 0.55
+				case line.Pressed():
+					alpha = 0.88
+				case line.FocusVisible() || (allowHover && line.Hovered()):
+					alpha = 0.72
 				}
 				if st.quiet {
 					// Nearly gone under a hot comment.
 					alpha *= quietFaded
-				}
-				if line.Hovered() {
-					line.Background(white.Alpha(0.06))
 				}
 				scale := float32(0.94)
 				if on {
@@ -879,8 +880,8 @@ func lyricsFollowButton(c *ui.Context, up bool) ui.Element {
 // among the others: a click plays one there, and the list stays as it is.
 func (a *app) queuePane(c *ui.Context) {
 	a.queueTracks(c, &a.queueList, &a.queueAt, palette{
-		text: white, muted: white.Alpha(0.55), faint: white.Alpha(0.4),
-		hover: white.Alpha(0.08), press: white.Alpha(0.12),
+		dark: true, text: white, muted: white.Alpha(0.55), faint: white.Alpha(0.4),
+		hover: white.Alpha(0.08),
 	}).Padding(8, 0, 40, 0)
 }
 
@@ -899,26 +900,43 @@ func (a *app) queueTracks(c *ui.Context, list *ui.ListState, lastAt *int, p pale
 		}
 		*lastAt = at
 	}
-	list.Key = func(row int) any { return order[row] }
-	return ui.List(c.Key("queue"), list, len(order), func(r int) {
+	view := ui.List(c.Key("queue"), list, len(order)).ItemKey(func(row int) any { return order[row] }).
+		Grow(1).MinHeight(0).TextColor(p.text).Gap(2)
+	scroll := ui.Local(view, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+	view.TrackScroll(scroll)
+	allowHover := scrollHoverAllowed(c, view, scroll.Y)
+	glide := hoverGlide(c, view, quietHoverTint(p), 12, listHoverGlideDuration, 0, 0)
+	return view.Rows(func(item ui.ListRow) {
+		c, r := item.Context, item.Index
 		i := order[r]
 		tr := &queue[i]
 		playing := r == at
 		row := ui.ButtonBase(c.Key(i)).Height(58).PaddingX(10).Gap(14).Radius(12).AlignItems(ui.Center).FocusRing(false).Label(tr.Name).
 			ContextMenu(a.queueSongItems(tr, i))
-		switch {
-		case playing:
-			row.Background(p.press)
-		case row.Hovered():
-			row.Background(p.hover)
-		}
+		hovered := allowHover && row.Hovered()
+		glide.background(row, p, playing, hovered)
 		if !tr.Playable() {
 			row.Opacity(0.4)
 		}
 		row.Children(func() {
-			a.cover(c, tr.Album.PicURL, 96, 42, 7)
+			ui.Box(c).Size(42, 42).Shrink(0).Children(func() {
+				a.cover(c, tr.Album.PicURL, 96, 42, 7)
+				if hovered && tr.Playable() {
+					ui.Box(c).Absolute().Fill().Radius(7).Center().Background(radixBlack(5)).PassThrough().Children(func() {
+						icon := iconPlay
+						if playing && pl.Playing() {
+							icon = iconPause
+						}
+						ui.Icon(c, icon).Size(14, 14).TextColor(white)
+					})
+				}
+			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, tr.Name).FontSize(14).FontWeight(600).SingleLine()
+				title := p.text
+				if playing {
+					title = radixGreen(p.dark, 11)
+				}
+				ui.Text(c, tr.Name).FontSize(14).FontWeight(600).TextColor(title).SingleLine()
 				a.artistLinks(c, tr, p.muted, p.text).FontSize(12.5).SingleLine()
 			})
 			ui.Text(c, clock(tr.Length())).FontSize(12).FontFeatures("tnum").TextColor(p.faint)
@@ -930,5 +948,5 @@ func (a *app) queueTracks(c *ui.Context, list *ui.ListState, lastAt *int, p pale
 				pl.Jump(i)
 			}
 		}
-	}).Grow(1).MinHeight(0).TextColor(p.text).Gap(2)
+	})
 }

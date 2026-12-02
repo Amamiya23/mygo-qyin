@@ -223,14 +223,11 @@ func TestSettingsPageFrames(t *testing.T) {
 	if dir == "" {
 		t.Skip()
 	}
-	checks, downloads, checked := true, false, 0
-	defer fakeUpdater(&checks, &downloads, &checked)()
 	for _, dark := range []bool{false, true} {
 		for _, width := range []int{880, 1180, 1600} {
 			a := newTestApp()
 			a.settings = defaultSettings()
 			a.tray = &mygo.Tray{}
-			a.updates = true
 			a.pl.Cue([]qqmusic.Track{{ID: 1, Name: "宝船", Artists: []qqmusic.Artist{{Name: "DOUDOU"}}, Duration: 200000}})
 			a.open(route{page: pageSettings})
 			tt := ui.NewTester(a.view, width, 780)

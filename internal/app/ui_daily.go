@@ -43,7 +43,7 @@ func (a *app) dailyArt(c *ui.Context, now time.Time, size float32) {
 // on wide pages the first picks are listed between. Under the pointer the
 // covers fan and the record slides out, turning; while the day's songs
 // play it turns on, and grooves ripple out from it across the card.
-func (a *app) dailyCard(c *ui.Context, now time.Time) {
+func (a *app) dailyCard(c *ui.Context, now time.Time, allowHover bool) {
 	songs := a.daily
 	if len(songs) == 0 {
 		return
@@ -53,7 +53,7 @@ func (a *app) dailyCard(c *ui.Context, now time.Time) {
 	still := c.Preferences().ReduceMotion
 	art := a.art.get(qqmusic.Sized(songs[0].Album.PicURL, 600), artBackdrop)
 	card := ui.ButtonBase(c.Key("daily")).Height(dailyHeight).Radius(dailyRadius).FocusRing(false).Label("每日推荐").TextColor(white)
-	hovered := card.Hovered()
+	hovered := allowHover && card.Hovered()
 	ours, playing := a.dailyPlaying()
 
 	// The cover's colors, eased in as it loads.
@@ -124,7 +124,7 @@ func (a *app) dailyCard(c *ui.Context, now time.Time) {
 				})
 			})
 			if showPicks {
-				a.dailyPicks(c, songs)
+				a.dailyPicks(c, songs, allowHover)
 			}
 			if showStack {
 				a.dailyStack(c, songs, hovered && !still, out)
@@ -347,24 +347,27 @@ func (a *app) dailyPlayButton(c *ui.Context, songs []qqmusic.Track, ours, playin
 
 // dailyPicks lists the day's first songs. The current song pauses or resumes;
 // another starts the day's queue from that song.
-func (a *app) dailyPicks(c *ui.Context, songs []qqmusic.Track) {
+func (a *app) dailyPicks(c *ui.Context, songs []qqmusic.Track, allowHover bool) {
 	cur := a.pl.Current()
-	ui.Column(c.Key("picks")).Width(236).Shrink(0).Gap(2).Children(func() {
+	p := palette{dark: true, hover: white.Alpha(0.08)}
+	picks := ui.Column(c.Key("picks")).Width(236).Shrink(0).Gap(2)
+	glide := hoverGlide(c, picks, quietHoverTint(p), 12, listHoverGlideDuration, 0, 0)
+	picks.Children(func() {
 		for i := range min(3, len(songs)) {
 			tr := &songs[i]
 			row := ui.ButtonBase(c.Key(tr.ID)).Row().Gap(12).Padding(7, 12).Radius(12).AlignItems(ui.Center).FocusRing(false).Label(tr.Name).
 				ContextMenu(a.songItems(tr, 0))
-			bg := white.Alpha(0)
-			if row.Hovered() {
-				bg = white.Alpha(0.1)
-			}
-			row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
 			current := cur != nil && cur.ID == tr.ID
+			hovered := allowHover && row.Hovered()
+			glide.background(row, p, current, hovered)
 			row.Children(func() {
 				ui.Box(c).Width(18).Center().Children(func() {
-					if current {
+					switch {
+					case current:
 						a.nowPlayingBars(c, white)
-					} else {
+					case hovered && tr.Playable():
+						ui.Icon(c, iconPlay).Size(13, 13).TextColor(white)
+					default:
 						ui.Textf(c, "%02d", i+1).FontSize(12).FontWeight(700).FontFeatures("tnum").TextColor(white.Alpha(0.45))
 					}
 				})

@@ -66,6 +66,11 @@ func (a *app) settingsView(c *ui.Context) {
 	ui.Scroll(c).Fill().Padding(24, 28, 32, 28).Gap(8).Children(func() {
 		a.settingsContent(c)
 	})
+	if a.update.settingsToast != "" {
+		c.Toast(a.update.settingsToast)
+		a.update.settingsToast = ""
+	}
+	placeToastViewport(c, false, 0, t.Space(6))
 }
 
 // settingsPage shares the settings controls with the macOS window.
@@ -413,31 +418,29 @@ func (a *app) settingsContent(c *ui.Context) {
 	})
 
 	group("关于与更新", func() {
-		row("当前版本 "+mygo.App.Version(), "", func() {
-			if a.updates {
-				if ui.Button(c.Key("check-updates"), "检查更新").Clicked() {
-					checkForUpdates()
-				}
+		desc := ""
+		switch a.update.state {
+		case updateAvailable:
+			desc = "发现新版本 " + updateVersion(a.update.release.Version)
+		case updateReady:
+			desc = "新版本已就绪"
+		}
+		row("当前版本 "+mygo.App.Version(), desc, func() {
+			ui.Button(c.Key("check-updates"), "检查更新").OnClick(func() {
+				a.checkForUpdates(true)
+			})
+		})
+		last := ""
+		if t := s.LastUpdateCheck; !t.IsZero() {
+			last = "上次检查：" + commentTime(t, time.Now())
+		}
+		row("自动检查更新", last, func() {
+			on := s.autoCheckUpdates()
+			if ui.Switch(c.Key("update-checks"), &on).Label("自动检查更新").Changed() {
+				s.AutoCheckUpdates = &on
+				s.save()
 			}
 		})
-		if a.updates {
-			desc := ""
-			if t := lastUpdateCheck(); !t.IsZero() {
-				desc = "上次检查：" + commentTime(t, time.Now())
-			}
-			row("自动检查更新", desc, func() {
-				on := updateChecks()
-				if ui.Switch(c.Key("update-checks"), &on).Label("自动检查更新").Changed() {
-					setUpdateChecks(on)
-				}
-			})
-			row("自动下载并安装", "", func() {
-				on := updateDownloads()
-				if ui.Switch(c.Key("update-downloads"), &on).Label("自动下载并安装").Disabled(!updateChecks()).Changed() {
-					setUpdateDownloads(on)
-				}
-			})
-		}
 		row("问题反馈", "", func() {
 			services := c.Services()
 			ui.Button(c.Key("feedback"), "打开").Label("打开问题反馈").OnClick(func() {

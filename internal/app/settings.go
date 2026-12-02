@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 )
@@ -102,13 +103,19 @@ type settings struct {
 	// A pointer to an empty string means restore the platform's default.
 	PendingCacheDir *string `json:"pendingCacheDir,omitempty"`
 	// SearchHistory keeps submitted keywords, most recent first.
-	SearchHistory []string `json:"searchHistory,omitempty"`
+	SearchHistory    []string  `json:"searchHistory,omitempty"`
+	AutoCheckUpdates *bool     `json:"autoCheckUpdates,omitempty"`
+	LastUpdateCheck  time.Time `json:"lastUpdateCheck,omitempty"`
 
 	path string // where they were loaded from, and are saved to
 }
 
 func defaultSettings() settings {
 	return settings{NotchActivity: true, Quality: "exhigh", Appearance: "system", SidebarMaterial: "acrylic", Volume: 0.8, PlaybackFade: true, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, Captions: true}
+}
+
+func (s settings) autoCheckUpdates() bool {
+	return s.AutoCheckUpdates == nil || *s.AutoCheckUpdates
 }
 
 const (
@@ -253,9 +260,30 @@ func loadSettings() settings {
 			json.Unmarshal(b, &s)
 		}
 		s.path = path
+		s.readLegacyUpdateSettings()
 	}
 	s.normalizeLyrics()
 	return s
+}
+
+func (s *settings) readLegacyUpdateSettings() {
+	if s.AutoCheckUpdates != nil && !s.LastUpdateCheck.IsZero() {
+		return
+	}
+	var legacy struct {
+		AutomaticChecks *bool     `json:"automaticChecks"`
+		LastCheck       time.Time `json:"lastCheck"`
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(s.path), "updater.json"))
+	if err != nil || json.Unmarshal(data, &legacy) != nil {
+		return
+	}
+	if s.AutoCheckUpdates == nil {
+		s.AutoCheckUpdates = legacy.AutomaticChecks
+	}
+	if s.LastUpdateCheck.IsZero() {
+		s.LastUpdateCheck = legacy.LastCheck
+	}
 }
 
 // save keeps the settings where they were loaded from; defaults that were

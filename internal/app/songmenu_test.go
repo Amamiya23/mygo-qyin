@@ -198,9 +198,9 @@ func TestSongMenuPlayNext(t *testing.T) {
 						case "playlist":
 							a.trackRows(c, tracks, true, func(c *ui.Context) {})
 						case "daily picks":
-							a.dailyPicks(c, tracks)
+							a.dailyPicks(c, tracks, true)
 						case "song shelf":
-							a.songShelf(c, &qqmusic.SongShelf{Title: "歌曲推荐", Tracks: tracks})
+							a.songShelf(c, &qqmusic.SongShelf{Title: "歌曲推荐", Tracks: tracks}, true)
 						case "queue":
 							a.queuePane(c)
 						case "more":
@@ -300,13 +300,13 @@ func TestCurrentEntryTogglesPlayback(t *testing.T) {
 					case "playlist":
 						a.trackRows(c, listed, true, func(c *ui.Context) {})
 					case "daily picks":
-						a.dailyPicks(c, listed)
+						a.dailyPicks(c, listed, true)
 					case "song shelf":
-						a.songShelf(c, &qqmusic.SongShelf{Title: "歌曲推荐", Tracks: listed})
+						a.songShelf(c, &qqmusic.SongShelf{Title: "歌曲推荐", Tracks: listed}, true)
 					case "queue":
 						a.queuePane(c)
 					case "podcast":
-						a.programRow(c, d, 0, a.pl.Current())
+						a.programRow(c, d, 0, a.pl.Current(), true, nil)
 					}
 				})
 			}

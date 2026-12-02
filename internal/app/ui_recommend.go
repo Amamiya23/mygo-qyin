@@ -87,7 +87,7 @@ func (a *app) shelfAction(c *ui.Context, icon *ui.SVG, label string) ui.Element 
 	return b
 }
 
-func (a *app) songShelfSection(c *ui.Context, start, end int) {
+func (a *app) songShelfSection(c *ui.Context, start, end int, allowHover bool) {
 	if a.profile == nil {
 		if start != 0 {
 			return
@@ -113,7 +113,7 @@ func (a *app) songShelfSection(c *ui.Context, start, end int) {
 		if len(shelf.Tracks) == 0 {
 			continue
 		}
-		a.songShelf(c.Key(shelf), shelf)
+		a.songShelf(c.Key(shelf), shelf, allowHover)
 	}
 	if start == 0 && (d.err != "" || len(d.shelves) == 0) {
 		ui.Row(c.Key("status")).Margin(24, 0, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -127,7 +127,7 @@ func (a *app) songShelfSection(c *ui.Context, start, end int) {
 	}
 }
 
-func (a *app) songShelf(c *ui.Context, shelf *qqmusic.SongShelf) {
+func (a *app) songShelf(c *ui.Context, shelf *qqmusic.SongShelf, allowHover bool) {
 	if a.shelfPagers == nil {
 		a.shelfPagers = map[*qqmusic.SongShelf]*songShelfPager{}
 	}
@@ -181,7 +181,7 @@ func (a *app) songShelf(c *ui.Context, shelf *qqmusic.SongShelf) {
 			}
 			grid.Translate(lag*20, 0).Opacity(1 - 0.22*fade).Children(func() {
 				for i := start; i < min(start+pager.size, len(shelf.Tracks)); i++ {
-					a.songShelfRow(c.Key(shelf.Tracks[i].ID), shelf, i)
+					a.songShelfRow(c.Key(shelf.Tracks[i].ID), shelf, i, allowHover && lag == 0)
 				}
 			})
 		})
@@ -243,7 +243,7 @@ func (a *app) playShelfSong(shelf *qqmusic.SongShelf, i int) {
 	a.pl.PlayQueue(shelf.Tracks, i)
 }
 
-func (a *app) songShelfRow(c *ui.Context, shelf *qqmusic.SongShelf, i int) {
+func (a *app) songShelfRow(c *ui.Context, shelf *qqmusic.SongShelf, i int, allowHover bool) {
 	p := a.pal
 	tr := &shelf.Tracks[i]
 	cur := a.pl.Current()
@@ -252,21 +252,15 @@ func (a *app) songShelfRow(c *ui.Context, shelf *qqmusic.SongShelf, i int) {
 	row.Children(func() {
 		b := ui.ButtonBase(c.Key("song")).Grow(1).Shrink(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Label(tr.Name).
 			Disabled(!tr.Playable()).OnClick(func() { a.playShelfSong(shelf, i) })
-		hovered := row.Hovered() || b.FocusVisible()
-		bg := ui.Transparent
-		if current {
-			bg = radixGreen(p.dark, 3)
-		} else if hovered {
-			bg = p.hover
-		}
-		row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond}))
+		hovered := allowHover && row.Hovered()
+		row.Background(quietRowBackground(b, p, current, hovered))
 		if !tr.Playable() {
 			b.Opacity(0.42)
 		}
 		b.Children(func() {
 			ui.Box(c).Size(48, 48).Radius(6).Children(func() {
 				a.coverFill(c, tr.Album.PicURL, 120, 6)
-				if hovered || current {
+				if current || (hovered && tr.Playable()) {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(6).Center().Background(radixBlack(5)).PassThrough().Children(func() {
 						if current && a.pl.Playing() {
 							a.nowPlayingBars(c, radixPaper)
@@ -285,7 +279,11 @@ func (a *app) songShelfRow(c *ui.Context, shelf *qqmusic.SongShelf, i int) {
 				ui.Text(c, tr.ArtistNames()).FontSize(12).TextColor(p.muted).SingleLine()
 			})
 		})
-		a.likeButton(c.Key("like"), tr, 14, p.muted)
+		ui.Box(c).Size(32, 32).Center().Children(func() {
+			if a.isLiked(tr) || hovered {
+				a.likeButton(c.Key("like"), tr, 14, p.muted)
+			}
+		})
 	})
 }
 
