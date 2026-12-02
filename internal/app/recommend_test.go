@@ -452,6 +452,7 @@ func TestSongShelfLikeAndMenu(t *testing.T) {
 		t.Fatal("shelf song missing")
 	}
 	tt.Move(row.X+12, row.Y+12)
+	tt.Advance(rowHoverRevealDelay + 10*time.Millisecond)
 	if err := tt.Click("喜欢"); err != nil {
 		t.Fatal(err)
 	}

@@ -535,15 +535,22 @@ func (a *app) dailyPicks(c *ui.Context, songs []qqmusic.Track, allowHover bool) 
 			current := cur != nil && cur.ID == tr.ID
 			hovered := allowHover && row.Hovered()
 			glide.background(row, p, current, hovered)
+			revealed := rowHoverReveal(c, row, hovered)
 			row.Children(func() {
-				ui.Box(c).Width(18).Center().Children(func() {
-					switch {
-					case current:
+				slot := ui.Box(c).Size(18, 18).Center()
+				playAlpha := slot.AnimateTo("play-icon", b2f(!current && revealed && tr.Playable()), ui.Animation{Duration: rowHoverFadeDuration})
+				slot.Children(func() {
+					if current {
 						a.nowPlayingBars(c, white)
-					case hovered && tr.Playable():
-						ui.Icon(c, iconPlay).Size(13, 13).TextColor(white)
-					default:
-						ui.Textf(c, "%02d", i+1).FontSize(12).FontWeight(700).FontFeatures("tnum").TextColor(white.Alpha(0.46))
+						return
+					}
+					if 1-playAlpha > 0.01 {
+						ui.Textf(c, "%02d", i+1).FontSize(12).FontWeight(700).FontFeatures("tnum").TextColor(white.Alpha(0.46)).Opacity(1 - playAlpha)
+					}
+					if playAlpha > 0.01 {
+						ui.Box(c).Absolute().Fill().Center().Opacity(playAlpha).PassThrough().Children(func() {
+							ui.Icon(c, iconPlay).Size(13, 13).TextColor(white)
+						})
 					}
 				})
 				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {

@@ -9,6 +9,32 @@ import (
 
 const scrollHoverQuiet = 160 * time.Millisecond
 const listHoverGlideDuration = 175 * time.Millisecond
+const rowHoverRevealDelay = 120 * time.Millisecond
+const rowHoverFadeDuration = 120 * time.Millisecond
+
+func rowHoverReveal(c *ui.Context, row ui.Element, hovered bool) bool {
+	st := ui.Local(row, "hover-dwell", func() struct{ entered time.Time } {
+		return struct{ entered time.Time }{}
+	})
+	if !hovered {
+		st.entered = time.Time{}
+	}
+	if row.FocusVisible() {
+		return true
+	}
+	if !hovered {
+		return false
+	}
+	now := c.Now()
+	if st.entered.IsZero() {
+		st.entered = now
+	}
+	if wait := rowHoverRevealDelay - now.Sub(st.entered); wait > 0 {
+		c.After(wait)
+		return false
+	}
+	return true
+}
 
 type scrollHoverState struct {
 	lastY        float32

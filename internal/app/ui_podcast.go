@@ -244,6 +244,7 @@ func (a *app) programRow(c *ui.Context, d *podcastData, i int, cur *qqmusic.Trac
 		Label(pr.Name).Disabled(pr.MainSong.ID == 0)
 	hovered := allowHover && row.Hovered()
 	glide.background(row, p, playing, hovered)
+	revealed := rowHoverReveal(c, row, hovered)
 	row.Children(func() {
 		cover := pr.CoverURL
 		if cover == "" {
@@ -257,20 +258,17 @@ func (a *app) programRow(c *ui.Context, d *podcastData, i int, cur *qqmusic.Trac
 			}
 			ui.Text(c, time.UnixMilli(pr.CreateTime).Format("2006-01-02")).FontSize(12).TextColor(p.muted)
 		})
-		ui.Box(c).Size(16, 14).Center().Children(func() {
+		slot := ui.Box(c).Size(16, 14).Center()
+		playAlpha := slot.AnimateTo("play-icon", b2f(!playing && revealed && pr.MainSong.ID != 0), ui.Animation{Duration: rowHoverFadeDuration})
+		slot.Children(func() {
 			if playing {
 				a.nowPlayingBars(c, p.accent)
-			} else if hovered && pr.MainSong.ID != 0 {
-				ui.Icon(c, iconPlay).Size(16, 14).TextColor(p.text)
+			} else if playAlpha > 0.01 {
+				ui.Icon(c, iconPlay).Size(16, 14).TextColor(p.text).Opacity(playAlpha)
 			}
 		})
-		// A liked episode's heart shows; the others' as the pointer is on them.
-		ui.Box(c).Size(32, 32).Center().Children(func() {
-			if a.likedPrograms[pr.ID] || hovered {
-				tr := pr.Track(d.podcast)
-				a.likeButton(c.Key("like"), &tr, 15, p.muted)
-			}
-		})
+		tr := pr.Track(d.podcast)
+		a.rowLikeButton(c, &tr, 15, p.muted, revealed)
 		ui.Text(c, clock(time.Duration(pr.Duration)*time.Millisecond)).FontSize(12).FontFeatures("tnum").TextColor(p.muted)
 	})
 	if row.Clicked() {

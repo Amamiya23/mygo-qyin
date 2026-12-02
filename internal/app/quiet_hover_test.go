@@ -41,13 +41,14 @@ func TestQuietHoverTrackList(t *testing.T) {
 		t.Fatal("test track did not show its rank at rest")
 	}
 	tt.Move(other.X+20, other.Y+other.H/2)
-	tt.Advance(300 * time.Millisecond)
+	tt.Advance(80 * time.Millisecond)
 	tt.Move(x, y)
 	afterMove := builds
-	assertHoverGlides(t, tt, rest, other, r)
+	assertHoverGlideStarted(t, tt, rest, other, r)
 	if builds != afterMove {
-		t.Fatal("track capsule animation rebuilt the view")
+		t.Fatal("track capsule animation rebuilt the view before dwell")
 	}
+	tt.Advance(400 * time.Millisecond)
 	if !heart() {
 		t.Fatal("hover did not reveal the heart")
 	}
@@ -55,14 +56,12 @@ func TestQuietHoverTrackList(t *testing.T) {
 		t.Fatal("hover did not replace the track rank with its play affordance")
 	}
 	tt.Wheel(x, y, 0, 180)
-	for range 6 {
-		tt.Advance(time.Second / 60)
-		if state.scroll.Y > 0 && heart() {
-			t.Fatal("heart appeared while the wheel was moving")
-		}
-	}
+	tt.Advance(rowHoverFadeDuration + 20*time.Millisecond)
 	if state.scroll.Y == 0 {
 		t.Fatal("wheel did not scroll the list")
+	}
+	if heart() {
+		t.Fatal("heart stayed visible while the wheel was moving")
 	}
 	tt.Advance(time.Second)
 	if !heart() {
@@ -70,11 +69,13 @@ func TestQuietHoverTrackList(t *testing.T) {
 	}
 
 	tt.Scroll(x, y, 0, 58)
+	tt.Advance(rowHoverFadeDuration + 10*time.Millisecond)
 	tt.Move(x+1, y)
 	if heart() {
 		t.Fatal("one DIP of pointer motion ended suppression early")
 	}
 	tt.Move(x+5, y)
+	tt.Advance(rowHoverRevealDelay + 10*time.Millisecond)
 	if !heart() {
 		t.Fatal("intentional pointer motion did not restore hover")
 	}
@@ -88,6 +89,169 @@ func TestQuietHoverTrackList(t *testing.T) {
 	assertHoverHidden(t, tt, rest, r)
 	if tt.FramePending() {
 		t.Fatal("settled track capsule kept requesting frames")
+	}
+}
+
+// A fast pointer sweep moves the capsule without showing any row actions.
+func TestQuietHoverFastSweep(t *testing.T) {
+	_, tt := quietHoverTrackTester()
+	rest := tt.Image()
+	var previous ui.Rect
+	for i := range 5 {
+		r, ok := tt.Find(fmt.Sprintf("Dwell track %d", i+1))
+		if !ok {
+			t.Fatal("test track is missing")
+		}
+		tt.Move(r.X+20, r.Y+r.H/2)
+		if i == 1 {
+			assertHoverGlideStarted(t, tt, rest, previous, r)
+		} else {
+			tt.Advance(40 * time.Millisecond)
+		}
+		// Check all previously passed rows as well as the current row.
+		for j := range 5 {
+			if _, ok := tt.Find(fmt.Sprint(j + 1)); !ok {
+				t.Fatalf("track %d lost its number during the sweep", j+1)
+			}
+		}
+		if _, ok := tt.Find("喜欢"); ok {
+			t.Fatal("an unliked heart appeared during the sweep")
+		}
+		previous = r
+	}
+	tt.Move(2, 2)
+	tt.Advance(rowHoverRevealDelay + rowHoverFadeDuration)
+	if _, ok := tt.Find("喜欢"); ok || tt.FramePending() {
+		t.Fatal("a passed row woke up after the pointer left")
+	}
+}
+
+// A dwell continues across a row, crossfades its actions, then settles after leaving.
+func TestQuietHoverDwell(t *testing.T) {
+	_, tt := quietHoverTrackTester()
+	r, ok := tt.Find("Dwell track 2")
+	if !ok {
+		t.Fatal("test track is missing")
+	}
+	rest := tt.Image()
+	y := r.Y + r.H/2
+	tt.Move(r.X+20, y)
+	tt.Advance(80 * time.Millisecond)
+	tt.Move(r.X+40, y)
+	tt.Advance(30 * time.Millisecond)
+	if _, ok := tt.Find("喜欢"); ok {
+		t.Fatal("heart appeared before dwell elapsed")
+	}
+	tt.Advance(50 * time.Millisecond)
+	if _, ok := tt.Find("喜欢"); !ok {
+		t.Fatal("horizontal movement restarted the dwell")
+	}
+	if _, ok := tt.Find("2"); !ok || !tt.FramePending() {
+		t.Fatal("the number disappeared before the crossfade finished")
+	}
+	tt.Advance(rowHoverFadeDuration)
+	if _, ok := tt.Find("2"); ok {
+		t.Fatal("the number was still visible after the fade")
+	}
+	im := tt.Image()
+	slot := image.Rect(int(r.X+12), int(y-8), int(r.X+38), int(y+8))
+	bg := im.RGBAAt(slot.Min.X, slot.Min.Y)
+	if quietHoverInk(im, slot) == slot.Dx()*slot.Dy()*(int(bg.R)+int(bg.G)+int(bg.B)) {
+		t.Fatal("the play icon did not paint in the track number slot")
+	}
+	tt.Move(2, 2)
+	tt.Advance(40 * time.Millisecond)
+	if !tt.FramePending() {
+		t.Fatal("leaving the row did not animate the fade-out")
+	}
+	tt.Advance(rowHoverFadeDuration)
+	if _, ok := tt.Find("喜欢"); ok {
+		t.Fatal("the unliked heart stayed visible after the fade")
+	}
+	if _, ok := tt.Find("2"); !ok || tt.FramePending() {
+		t.Fatal("the number and animation did not settle after leaving the row")
+	}
+	assertHoverHidden(t, tt, rest, r)
+}
+
+// A row click starts playback even when the pointer has just entered it.
+func TestQuietHoverClickBeforeDwell(t *testing.T) {
+	a, tt := quietHoverTrackTester()
+	r, ok := tt.Find("Dwell track 2")
+	if !ok {
+		t.Fatal("test track is missing")
+	}
+	x, y := r.X+20, r.Y+r.H/2
+	tt.Move(x, y)
+	tt.ClickAt(x, y)
+	if tr := a.pl.Current(); tr == nil || tr.ID != 2 || !a.pl.Playing() {
+		t.Fatalf("click before dwell did not start the requested track: %v", tr)
+	}
+}
+
+func quietHoverTrackTester() (*app, *ui.Tester) {
+	a := newTestApp()
+	tracks := make([]qqmusic.Track, 5)
+	for i := range tracks {
+		tracks[i] = qqmusic.Track{ID: int64(i + 1), Name: fmt.Sprintf("Dwell track %d", i+1)}
+	}
+	state := &listScrollState{}
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.pal = paletteFor(c.Theme())
+		a.trackRowsWithState(c, state, tracks, false, func(*ui.Context) {})
+	}, 800, 420)
+	return a, tt
+}
+
+// Queue cover veils wait for a dwell and fade back to the cover after leaving.
+func TestQuietHoverQueueOverlayDwell(t *testing.T) {
+	a := newTestApp()
+	tracks := make([]qqmusic.Track, 6)
+	for i := range tracks {
+		tracks[i] = qqmusic.Track{ID: int64(i + 1), Name: fmt.Sprintf("Queue dwell %d", i)}
+	}
+	a.pl.Cue(tracks)
+	var list ui.ListState
+	lastAt := -1
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.pal = paletteFor(c.Theme())
+		// An opaque placeholder lets us sample the veil independently of the capsule.
+		a.pal.hover = radixSage(false, 6)
+		ui.Column(c).Fill().Children(func() { a.queueTracks(c, &list, &lastAt, a.pal) })
+	}, 520, 420)
+	rest := tt.Image()
+	var row ui.Rect
+	for _, tr := range tracks[1:5] {
+		r, ok := tt.Find(tr.Name)
+		if !ok {
+			t.Fatal("test queue track is missing")
+		}
+		tt.Move(r.X+65, r.Y+r.H/2)
+		tt.Advance(40 * time.Millisecond)
+		x, y := int(r.X+16), int(r.Y+14)
+		if tt.Image().RGBAAt(x, y) != rest.RGBAAt(x, y) {
+			t.Fatal("cover veil flashed during the sweep")
+		}
+		row = r
+	}
+	x, y := int(row.X+16), int(row.Y+14)
+	clear := rest.RGBAAt(x, y)
+	tt.Advance(rowHoverRevealDelay)
+	fading := tt.Image().RGBAAt(x, y)
+	tt.Advance(rowHoverFadeDuration)
+	veiled := tt.Image().RGBAAt(x, y)
+	if fading.R >= clear.R || veiled.R >= fading.R {
+		t.Fatalf("cover veil did not fade in: %v → %v → %v", clear, fading, veiled)
+	}
+	tt.Move(2, 2)
+	tt.Advance(40 * time.Millisecond)
+	fading = tt.Image().RGBAAt(x, y)
+	if fading.R <= veiled.R || fading.R >= clear.R {
+		t.Fatal("cover veil did not fade out")
+	}
+	tt.Advance(300 * time.Millisecond)
+	if got := tt.Image().RGBAAt(x, y); got != clear || tt.FramePending() {
+		t.Fatalf("cover veil did not clear and settle: got %v, want %v, frame pending %v", got, clear, tt.FramePending())
 	}
 }
 
@@ -269,6 +433,17 @@ func assertHoverHidden(t *testing.T, tt *ui.Tester, rest *image.RGBA, r ui.Rect)
 
 func assertHoverGlides(t *testing.T, tt *ui.Tester, rest *image.RGBA, from, to ui.Rect) {
 	t.Helper()
+	assertHoverGlideStarted(t, tt, rest, from, to)
+	tt.Advance(400 * time.Millisecond)
+	assertHoverHidden(t, tt, rest, from)
+	x, y := hoverSample(to)
+	if tt.Image().RGBAAt(x, y) == rest.RGBAAt(x, y) || tt.FramePending() {
+		t.Fatal("capsule did not settle on the new row")
+	}
+}
+
+func assertHoverGlideStarted(t *testing.T, tt *ui.Tester, rest *image.RGBA, from, to ui.Rect) {
+	t.Helper()
 	x, y := hoverSample(from)
 	if tt.Image().RGBAAt(x, y) == rest.RGBAAt(x, y) {
 		t.Fatalf("capsule did not start on the previous row at (%d, %d), moving from %v to %v", x, y, from, to)
@@ -278,12 +453,6 @@ func assertHoverGlides(t *testing.T, tt *ui.Tester, rest *image.RGBA, from, to u
 	gapX := int(from.X + from.W/2)
 	if tt.Image().RGBAAt(gapX, gapY) == rest.RGBAAt(gapX, gapY) {
 		t.Fatalf("capsule did not pass between rows at (%d, %d), moving from %v to %v", gapX, gapY, from, to)
-	}
-	tt.Advance(400 * time.Millisecond)
-	assertHoverHidden(t, tt, rest, from)
-	x, y = hoverSample(to)
-	if tt.Image().RGBAAt(x, y) == rest.RGBAAt(x, y) || tt.FramePending() {
-		t.Fatal("capsule did not settle on the new row")
 	}
 }
 

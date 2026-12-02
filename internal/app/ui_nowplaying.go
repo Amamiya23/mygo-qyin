@@ -915,14 +915,17 @@ func (a *app) queueTracks(c *ui.Context, list *ui.ListState, lastAt *int, p pale
 			ContextMenu(a.queueSongItems(tr, i))
 		hovered := allowHover && row.Hovered()
 		glide.background(row, p, playing, hovered)
+		revealed := rowHoverReveal(c, row, hovered)
 		if !tr.Playable() {
 			row.Opacity(0.4)
 		}
 		row.Children(func() {
-			ui.Box(c).Size(42, 42).Shrink(0).Children(func() {
+			coverSlot := ui.Box(c).Size(42, 42).Shrink(0)
+			overlayAlpha := coverSlot.AnimateTo("play-overlay", b2f(revealed && tr.Playable()), ui.Animation{Duration: rowHoverFadeDuration})
+			coverSlot.Children(func() {
 				a.cover(c, tr.Album.PicURL, 96, 42, 7)
-				if hovered && tr.Playable() {
-					ui.Box(c).Absolute().Fill().Radius(7).Center().Background(radixBlack(5)).PassThrough().Children(func() {
+				if overlayAlpha > 0.01 {
+					ui.Box(c).Absolute().Fill().Radius(7).Center().Background(radixBlack(5)).Opacity(overlayAlpha).PassThrough().Children(func() {
 						icon := iconPlay
 						if playing && pl.Playing() {
 							icon = iconPause

@@ -254,14 +254,20 @@ func (a *app) songShelfRow(c *ui.Context, shelf *qqmusic.SongShelf, i int, allow
 			Disabled(!tr.Playable()).OnClick(func() { a.playShelfSong(shelf, i) })
 		hovered := allowHover && row.Hovered()
 		row.Background(quietRowBackground(b, p, current, hovered))
+		revealed := rowHoverReveal(c, b, hovered)
 		if !tr.Playable() {
 			b.Opacity(0.42)
 		}
 		b.Children(func() {
-			ui.Box(c).Size(48, 48).Radius(6).Children(func() {
+			coverSlot := ui.Box(c).Size(48, 48).Radius(6)
+			overlayAlpha := coverSlot.AnimateTo("play-overlay", b2f(current || (revealed && tr.Playable())), ui.Animation{Duration: rowHoverFadeDuration})
+			if current {
+				overlayAlpha = 1
+			}
+			coverSlot.Children(func() {
 				a.coverFill(c, tr.Album.PicURL, 120, 6)
-				if current || (hovered && tr.Playable()) {
-					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(6).Center().Background(radixBlack(5)).PassThrough().Children(func() {
+				if overlayAlpha > 0.01 {
+					ui.Box(c).Absolute().Fill().Radius(6).Center().Background(radixBlack(5)).Opacity(overlayAlpha).PassThrough().Children(func() {
 						if current && a.pl.Playing() {
 							a.nowPlayingBars(c, radixPaper)
 						} else {
@@ -279,11 +285,7 @@ func (a *app) songShelfRow(c *ui.Context, shelf *qqmusic.SongShelf, i int, allow
 				ui.Text(c, tr.ArtistNames()).FontSize(12).TextColor(p.muted).SingleLine()
 			})
 		})
-		ui.Box(c).Size(32, 32).Center().Children(func() {
-			if a.isLiked(tr) || hovered {
-				a.likeButton(c.Key("like"), tr, 14, p.muted)
-			}
-		})
+		a.rowLikeButton(c, tr, 14, p.muted, revealed)
 	})
 }
 
