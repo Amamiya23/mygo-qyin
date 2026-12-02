@@ -135,6 +135,7 @@ type app struct {
 	purchased       [2]*purchasedData
 	purchasedScroll [2]listScrollState
 	purchasedEpoch  int
+	purchasedWrites [2]purchasedCacheWriter
 	// Each page keeps its place when navigating or while Now Playing covers it.
 	pageStates map[route]*pageScrollState
 	navScroll  ui.ScrollState

@@ -2,6 +2,7 @@ package app
 
 import (
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -31,6 +32,84 @@ type purchasedData struct {
 	syncedAt   time.Time
 	stale      bool
 	refreshing bool
+}
+
+type purchasedCacheWrite struct {
+	cache   *player.Cache
+	uid     int64
+	tab     int
+	encoded []byte
+	songs   []qqmusic.Track
+	albums  []qqmusic.AlbumProfile
+	more    bool
+}
+
+// One worker per tab writes purchased cache snapshots in order, replacing any
+// queued snapshot with the latest one so an older page cannot overwrite a newer one.
+type purchasedCacheWriter struct {
+	mu      sync.Mutex
+	pending *purchasedCacheWrite
+	done    chan struct{}
+}
+
+var writePurchasedCache = defaultWritePurchasedCache
+
+func defaultWritePurchasedCache(job purchasedCacheWrite) {
+	switch {
+	case len(job.encoded) > 0 && job.tab == purchasedSongs:
+		job.cache.KeepPurchasedSongsData(job.uid, job.encoded)
+	case len(job.encoded) > 0:
+		job.cache.KeepPurchasedAlbumsData(job.uid, job.encoded)
+	case job.tab == purchasedSongs:
+		job.cache.KeepPurchasedSongs(job.uid, job.songs, job.more)
+	default:
+		job.cache.KeepPurchasedAlbums(job.uid, job.albums, job.more)
+	}
+}
+
+func (w *purchasedCacheWriter) submit(job purchasedCacheWrite) {
+	w.mu.Lock()
+	w.pending = &job
+	if w.done == nil {
+		w.done = make(chan struct{})
+		go w.run()
+	}
+	w.mu.Unlock()
+}
+
+func (w *purchasedCacheWriter) wait() {
+	for {
+		w.mu.Lock()
+		done := w.done
+		w.mu.Unlock()
+		if done == nil {
+			return
+		}
+		<-done
+	}
+}
+
+func (w *purchasedCacheWriter) run() {
+	for {
+		w.mu.Lock()
+		job := w.pending
+		if job == nil {
+			close(w.done)
+			w.done = nil
+			w.mu.Unlock()
+			return
+		}
+		w.pending = nil
+		w.mu.Unlock()
+		writePurchasedCache(*job)
+	}
+}
+
+func (a *app) keepPurchasedCache(job purchasedCacheWrite) {
+	if job.cache == nil || job.uid <= 0 || job.tab < 0 || job.tab >= len(a.purchasedWrites) {
+		return
+	}
+	a.purchasedWrites[job.tab].submit(job)
 }
 
 func dedupePurchasedAlbums(dst, src []qqmusic.AlbumProfile) []qqmusic.AlbumProfile {
@@ -188,11 +267,7 @@ func (a *app) loadPurchasedWithCache(tab int, d *purchasedData) {
 			d.syncedAt = time.Now()
 			d.stale = false
 			if len(encoded) > 0 {
-				if tab == purchasedSongs {
-					go cache.KeepPurchasedSongsData(uid, encoded)
-				} else {
-					go cache.KeepPurchasedAlbumsData(uid, encoded)
-				}
+				a.keepPurchasedCache(purchasedCacheWrite{cache: cache, uid: uid, tab: tab, encoded: encoded})
 			}
 		})
 	}()
@@ -246,11 +321,7 @@ func (a *app) refreshPurchased(tab int, d *purchasedData) {
 			d.syncedAt = time.Now()
 			d.stale = false
 			if cache != nil && len(encoded) > 0 {
-				if tab == purchasedSongs {
-					go cache.KeepPurchasedSongsData(uid, encoded)
-				} else {
-					go cache.KeepPurchasedAlbumsData(uid, encoded)
-				}
+				a.keepPurchasedCache(purchasedCacheWrite{cache: cache, uid: uid, tab: tab, encoded: encoded})
 			}
 		})
 	}()
@@ -298,13 +369,9 @@ func (a *app) morePurchased(tab int, d *purchasedData) {
 			d.stale = false
 			if cache != nil {
 				if tab == purchasedSongs {
-					snap := slices.Clone(d.songs)
-					hasMore := d.page.more
-					go cache.KeepPurchasedSongs(uid, snap, hasMore)
+					a.keepPurchasedCache(purchasedCacheWrite{cache: cache, uid: uid, tab: tab, songs: slices.Clone(d.songs), more: d.page.more})
 				} else {
-					snap := slices.Clone(d.albums)
-					hasMore := d.page.more
-					go cache.KeepPurchasedAlbums(uid, snap, hasMore)
+					a.keepPurchasedCache(purchasedCacheWrite{cache: cache, uid: uid, tab: tab, albums: slices.Clone(d.albums), more: d.page.more})
 				}
 			}
 		})

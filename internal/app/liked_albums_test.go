@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -613,16 +614,8 @@ func TestPurchasedDiskCacheOfflineAndRefresh(t *testing.T) {
 		return d != nil && d.page.loaded && !d.page.loading
 	})
 
-	// Wait briefly for async disk writes to finish.
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		s, _, _, okS := cache.LookupPurchasedSongs(77)
-		al, _, _, okA := cache.LookupPurchasedAlbums(77)
-		if okS && len(s) == 2 && okA && len(al) == 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	a1.purchasedWrites[purchasedSongs].wait()
+	a1.purchasedWrites[purchasedAlbums].wait()
 
 	// Fresh app in offline mode loads both tabs from disk without network calls.
 	offline = true
@@ -685,6 +678,7 @@ func TestPurchasedDiskCacheOfflineAndRefresh(t *testing.T) {
 		d := a3.purchased[purchasedSongs]
 		return d != nil && !d.refreshing && !d.stale && len(d.songs) > 0 && d.songs[0].Name == "已购一"
 	})
+	a3.purchasedWrites[purchasedSongs].wait()
 }
 
 func jsonMarshalExpiredPurchasedSongs(songs []qqmusic.Track, more bool, at time.Time) ([]byte, error) {
@@ -766,5 +760,61 @@ func TestPurchasedAlbumsDeduplicateAndOpen(t *testing.T) {
 	})
 	if got := len(a2.purchased[purchasedAlbums].albums); got != 1 {
 		t.Fatalf("cached duplicates were not deduplicated: got %d", got)
+	}
+}
+
+// Earlier purchased-page cache writes must not overwrite a newer paginated snapshot on disk.
+func TestPurchasedDiskCacheWriteOrder(t *testing.T) {
+	origSongs, origWrite := readPurchasedSongs, writePurchasedCache
+	t.Cleanup(func() { readPurchasedSongs, writePurchasedCache = origSongs, origWrite })
+
+	readPurchasedSongs = func(limit, offset int) ([]qqmusic.Track, bool, error) {
+		if offset == 0 {
+			return []qqmusic.Track{{ID: 101, MID: "s101", Name: "已购一"}}, true, nil
+		}
+		return []qqmusic.Track{{ID: 102, MID: "s102", Name: "已购二"}}, false, nil
+	}
+
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var once sync.Once
+	writePurchasedCache = func(job purchasedCacheWrite) {
+		first := false
+		once.Do(func() {
+			first = true
+			close(firstStarted)
+		})
+		if first {
+			<-releaseFirst
+		}
+		defaultWritePurchasedCache(job)
+	}
+
+	cache := player.NewCache(t.TempDir(), 4<<20)
+	posted := make(chan func(), 32)
+	a := newTestApp()
+	a.pl.Cache = cache
+	a.postFn = func(fn func()) { posted <- fn }
+	a.profile = &qqmusic.Profile{UserID: 77}
+
+	a.loadPurchased(purchasedSongs, false)
+	pumpPosted(t, posted, func() bool {
+		d := a.purchased[purchasedSongs]
+		return d != nil && d.page.loaded && !d.page.loading
+	})
+	<-firstStarted
+
+	a.morePurchased(purchasedSongs, a.purchased[purchasedSongs])
+	pumpPosted(t, posted, func() bool {
+		d := a.purchased[purchasedSongs]
+		return d != nil && !d.page.loading && len(d.songs) == 2
+	})
+
+	close(releaseFirst)
+	a.purchasedWrites[purchasedSongs].wait()
+
+	songs, more, _, ok := cache.LookupPurchasedSongs(77)
+	if !ok || more || len(songs) != 2 || songs[0].ID != 101 || songs[1].ID != 102 {
+		t.Fatalf("purchased songs cache mismatch: ok=%v more=%v songs=%+v", ok, more, songs)
 	}
 }
