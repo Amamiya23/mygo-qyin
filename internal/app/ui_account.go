@@ -458,7 +458,7 @@ func (a *app) menuItem(c *ui.Context, icon *ui.SVG, label, shortcut string) ui.E
 	}
 	b.Children(func() {
 		ui.Icon(c, icon).Size(15, 15).TextColor(p.muted)
-		ui.Text(c, label).FontSize(13).FontWeight(500).Grow(1)
+		ui.Text(c, label).FontSize(13).Grow(1)
 		if shortcut != "" {
 			ui.Text(c, shortcut).FontSize(12).TextColor(p.faint)
 		}
