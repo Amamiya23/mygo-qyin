@@ -476,9 +476,25 @@ func (a *app) likeButton(c *ui.Context, tr *qqmusic.Track, size float32, color u
 		a.askProgramLikes([]int64{tr.ProgramID})
 	}
 	liked := a.isLiked(tr)
+	likedColor := radixRed(a.pal.dark, 9)
+	if len(surface) > 0 {
+		switch surface[0] {
+		case mediaSurface:
+			// Soften the red over artwork backdrops so it stays warm without clashing
+			// against muted or monochrome covers.
+			likedColor = radixRed(true, 11).Alpha(0.85)
+		case playerSurface, playerSelectedSurface:
+			// Match Now Playing's softer heart on the player bar across both appearances.
+			if a.pal.dark {
+				likedColor = radixRed(true, 11).Alpha(0.85)
+			} else {
+				likedColor = radixRed(false, 8).Alpha(0.92)
+			}
+		}
+	}
 	icon, label := iconHeart, "喜欢"
 	if liked {
-		icon, color, label = iconHeartFill, radixRed(a.pal.dark, 9), "取消喜欢"
+		icon, color, label = iconHeartFill, likedColor, "取消喜欢"
 	}
 	// The burst goes on a wrapper, which the heart's pop does not scale.
 	wrap := ui.Box(c).Center()
@@ -499,7 +515,7 @@ func (a *app) likeButton(c *ui.Context, tr *qqmusic.Track, size float32, color u
 		a.toggleLike(tr)
 	}
 	if !burst.IsZero() {
-		start, accent := *burst, radixRed(a.pal.dark, 9)
+		start, accent := *burst, likedColor.Alpha(1)
 		wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			if drawBurst(p, r, size, p.Now().Sub(start), accent) {
 				p.AnimationFrame()

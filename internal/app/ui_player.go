@@ -351,12 +351,18 @@ func (a *app) volumeSlider(c *ui.Context, color, track ui.Color, width float32, 
 // transport is the row of controls: shuffle, previous, play, next, repeat.
 func (a *app) transport(c *ui.Context, color, dim, on ui.Color, size float32, surface ...buttonSurface) {
 	pl := a.pl
+	showDot := len(surface) > 0 && surface[0] == mediaSurface
 	ui.Row(c).Gap(size * 0.5).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		shuffleOn := pl.Shuffle()
 		shuffle := dim
-		if pl.Shuffle() {
+		if shuffleOn {
 			shuffle = on
 		}
-		if iconButton(c.Key("shuffle"), iconShuffle, size*0.62, shuffle, "随机播放", surface...).Clicked() {
+		sb := iconButton(c.Key("shuffle"), iconShuffle, size*0.62, shuffle, "随机播放", surface...)
+		if showDot {
+			drawActiveDot(sb, shuffleOn, on, size)
+		}
+		if sb.Clicked() {
 			pl.ToggleShuffle()
 		}
 		if iconButton(c.Key("prev"), iconPrev, size*0.85, color, "上一首", surface...).Clicked() {
@@ -368,6 +374,7 @@ func (a *app) transport(c *ui.Context, color, dim, on ui.Color, size float32, su
 		if iconButton(c.Key("next"), iconNext, size*0.85, color, "下一首", surface...).Clicked() {
 			pl.Next()
 		}
+		repeatOn := pl.Repeat() != player.RepeatOff
 		repeat, ricon := dim, iconRepeat
 		switch pl.Repeat() {
 		case player.RepeatAll:
@@ -375,9 +382,29 @@ func (a *app) transport(c *ui.Context, color, dim, on ui.Color, size float32, su
 		case player.RepeatOne:
 			repeat, ricon = on, iconRepeat1
 		}
-		if iconButton(c.Key("repeat"), ricon, size*0.62, repeat, "循环", surface...).Clicked() {
+		rb := iconButton(c.Key("repeat"), ricon, size*0.62, repeat, "循环", surface...)
+		if showDot {
+			drawActiveDot(rb, repeatOn, on, size)
+		}
+		if rb.Clicked() {
 			pl.CycleRepeat()
 		}
+	})
+}
+
+// drawActiveDot marks an active media mode button with a small dot beneath its
+// icon so the state stays legible over low-saturation or monochrome backdrops.
+func drawActiveDot(b ui.Element, active bool, color ui.Color, size float32) {
+	shown := b.AnimateTo("active-dot", b2f(active), ui.Animation{Duration: 160 * time.Millisecond})
+	if shown <= 0.01 {
+		return
+	}
+	dot := min(float32(4), max(float32(3), size*0.14))
+	b.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		rad := dot * 0.5 * (0.5 + 0.5*shown)
+		cx := r.X + r.W/2
+		cy := r.Y + r.H - dot*0.5 - 1.5
+		p.Fill(ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}, color.Alpha(shown), rad)
 	})
 }
 
