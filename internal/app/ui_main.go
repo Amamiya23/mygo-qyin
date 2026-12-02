@@ -329,10 +329,10 @@ func (a *app) sidebarColors(c *ui.Context) sidebarPalette {
 				hoverFill:     radixInk.Alpha(0.065),
 				selectedBg:    radixInk.Alpha(0.11),
 				accountOpenBg: radixInk.Alpha(0.075),
-				searchBg:      radixInk.Alpha(0.055),
-				searchHoverBg: radixInk.Alpha(0.085),
-				searchBorder:  radixInk.Alpha(0.11),
-				searchFocusBg: radixPaper.Alpha(0.65),
+				searchBg:      radixInk.Alpha(0.04),
+				searchHoverBg: radixInk.Alpha(0.065),
+				searchBorder:  ui.Transparent,
+				searchFocusBg: radixPaper.Alpha(0.72),
 				divider:       radixInk.Alpha(0.07),
 			}
 		default: // Mica and macOS translucent sidebar
@@ -366,10 +366,10 @@ func (a *app) sidebarColors(c *ui.Context) sidebarPalette {
 			hoverFill:     radixPaper.Alpha(0.075),
 			selectedBg:    radixPaper.Alpha(0.125),
 			accountOpenBg: radixPaper.Alpha(0.09),
-			searchBg:      radixPaper.Alpha(0.075),
-			searchHoverBg: radixPaper.Alpha(0.10),
-			searchBorder:  radixPaper.Alpha(0.10),
-			searchFocusBg: radixGray(true, 1).Alpha(0.56),
+			searchBg:      radixPaper.Alpha(0.048),
+			searchHoverBg: radixPaper.Alpha(0.075),
+			searchBorder:  ui.Transparent,
+			searchFocusBg: radixGray(true, 1).Alpha(0.60),
 			divider:       radixPaper.Alpha(0.075),
 		}
 	default: // Mica and macOS translucent sidebar
