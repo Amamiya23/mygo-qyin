@@ -65,7 +65,8 @@ const (
 	// macOS, Linux on Wayland and browsers report pinches; Windows reports
 	// them as scrolling with Ctrl held, so there a touchpad's scrolling
 	// with Ctrl held comes as InputZoom too, and a mouse wheel's notches
-	// as InputScroll with Ctrl in Mods.
+	// as InputScroll with Ctrl in Mods. One the element leaves goes to the
+	// handlers around it, as InputScroll does.
 	InputZoom
 )
 
@@ -180,7 +181,11 @@ func (e *node) ObserveInput(fn func(ev InputEvent)) *node {
 // TextCaret has the element take text from the system's input methods
 // while it has the keyboard focus, with their composition at r, the caret,
 // relative to the element's box: candidate windows show there. Its
-// InputText and Compose events (HandleInput) bring the text.
+// InputText and Compose events (HandleInput) bring the text. A key that
+// types text comes first, as InputKeyDown, and its text after it even when
+// fn took the key: the input method has it, which an Option chord types a
+// character with on macOS (Option+F, ƒ), so an element acting on such a
+// key itself drops the InputText that follows it.
 func (e *node) TextCaret(r Rect) *node {
 	e.caret, e.takesText = r, true
 	return e
@@ -292,7 +297,7 @@ func (rt *engine) observe(chain []uint64, ev InputEvent) {
 // focusHandler returns the state of the focused element when it handles
 // its input.
 func (rt *engine) focusHandler() *state {
-	if s := rt.states[rt.focused]; s != nil && s.input != nil && rt.windowFocus() {
+	if s := rt.states[rt.focused]; s != nil && s.input != nil && s.flags&flagDisabled == 0 && rt.windowFocus() {
 		return s
 	}
 	return nil

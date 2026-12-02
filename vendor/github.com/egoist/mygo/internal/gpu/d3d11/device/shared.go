@@ -8,109 +8,115 @@ import (
 	"unsafe"
 )
 
-// Lease keeps a D3D11 device and its immediate context alive. A hardware
-// device is shared by the native renderer and the Windows compositor.
-// Software devices are independent.
+// Lease keeps a device and its immediate context alive until Release.
+// Window renderers and the Windows compositor share a hardware device.
+// Leases for software devices each own an independent device.
 type Lease struct {
 	Device, Context uintptr
 	Software        bool
+	hardware        *sharedHardware
+}
+
+type sharedHardware struct {
+	device, context uintptr
 	refs            int
 }
 
 var hardwarePool struct {
 	sync.Mutex
-	current *Lease
+	current *sharedHardware
 }
 
-// Acquire borrows the current hardware device or makes one. If the GPU
-// cannot make a device, it creates an independent WARP device.
+// Acquire borrows the window hardware device or makes one. If hardware
+// creation fails, it makes a WARP device.
 func Acquire() (*Lease, error) {
-	d, err := AcquireOnGPU()
-	if err == nil {
+	if d, err := AcquireOnGPU(); err == nil {
 		return d, nil
 	}
 	return AcquireWARP()
 }
 
-// AcquireWARP makes an independent device on Windows' software rasterizer.
+// AcquireWARP makes a lease for an independent software device.
 func AcquireWARP() (*Lease, error) {
 	dev, ctx, _, err := create(0, warp)
 	if err != nil {
 		return nil, err
 	}
-	return newLease(dev, ctx, true), nil
+	return &Lease{Device: dev, Context: ctx, Software: true}, nil
 }
 
-// AcquireOnGPU borrows the current hardware device or makes one, without a
-// software fallback. Removed devices stay alive until their borrowers exit.
+// AcquireOnGPU borrows the window hardware device, without a software
+// fallback. A removed device stays alive until its borrowers release it.
 func AcquireOnGPU() (*Lease, error) {
 	hardwarePool.Lock()
 	defer hardwarePool.Unlock()
+	d := hardwarePool.current
 	const getDeviceRemovedReason = 39 // ID3D11Device
-	if d := hardwarePool.current; d != nil {
-		if int32(deviceCall(d.Device, getDeviceRemovedReason)) >= 0 {
-			d.refs++
-			return d, nil
+	if d != nil && int32(deviceCall(d.device, getDeviceRemovedReason)) < 0 {
+		hardwarePool.current, d = nil, nil
+	}
+	if d == nil {
+		dev, ctx, err := NewOnGPU()
+		if err != nil {
+			return nil, err
 		}
-		hardwarePool.current = nil
+		ProtectContext(dev)
+		d = &sharedHardware{device: dev, context: ctx}
+		hardwarePool.current = d
 	}
-	dev, ctx, err := NewOnGPU()
-	if err != nil {
-		return nil, err
-	}
-	d := newLease(dev, ctx, false)
-	hardwarePool.current = d
-	return d, nil
+	d.refs++
+	return &Lease{Device: d.device, Context: d.context, hardware: d}, nil
 }
 
-// Invalidate retires a device when a borrower sees the device removal.
-func (d *Lease) Invalidate() {
-	if d == nil {
+// Invalidate retires the hardware device after a borrower detects removal.
+func (l *Lease) Invalidate() {
+	if l.hardware == nil {
 		return
 	}
 	hardwarePool.Lock()
 	defer hardwarePool.Unlock()
-	if hardwarePool.current == d {
+	if hardwarePool.current == l.hardware {
 		hardwarePool.current = nil
 	}
 }
 
-// Replaced reports whether the shared hardware device was retired, including
-// when another borrower detected its removal. A WARP device is independent.
-func (d *Lease) Replaced() bool {
-	if d == nil || d.Software {
+// Replaced reports whether a borrower retired the shared hardware device.
+func (l *Lease) Replaced() bool {
+	if l.hardware == nil {
 		return false
 	}
 	hardwarePool.Lock()
 	defer hardwarePool.Unlock()
-	return hardwarePool.current != d
+	return hardwarePool.current != l.hardware
 }
 
-// Release drops the borrower's reference, freeing the device with the last.
-func (d *Lease) Release() {
-	if d == nil {
-		return
-	}
+// Release drops this lease. The last lease releases the native objects.
+func (l *Lease) Release() {
 	hardwarePool.Lock()
 	defer hardwarePool.Unlock()
-	if d.refs <= 0 {
+	if l.Device == 0 {
 		return
 	}
-	if d.refs--; d.refs != 0 {
-		return
-	}
-	if hardwarePool.current == d {
-		hardwarePool.current = nil
+	dev, ctx := l.Device, l.Context
+	l.Device, l.Context = 0, 0
+	if d := l.hardware; d != nil {
+		if d.refs--; d.refs > 0 {
+			return
+		}
+		if hardwarePool.current == d {
+			hardwarePool.current = nil
+		}
 	}
 	const release = 2 // IUnknown
-	deviceCall(d.Context, release)
-	deviceCall(d.Device, release)
-	d.Context, d.Device = 0, 0
+	deviceCall(ctx, release)
+	deviceCall(dev, release)
 }
 
-func newLease(dev, ctx uintptr, software bool) *Lease {
-	// The immediate context is used on the UI thread, and DXGI can present or
-	// resize a swap chain on another thread. Serialize those native calls.
+// ProtectContext serializes immediate context calls with DXGI operations
+// that can run on another thread.
+func ProtectContext(dev uintptr) {
+	// DXGI may present or resize on another thread. The immediate context's
+	// drawing and uploads stay on the main thread.
 	iid := struct {
 		a    uint32
 		b, c uint16
@@ -122,15 +128,14 @@ func newLease(dev, ctx uintptr, software bool) *Lease {
 		deviceCall(mt, setMultithreadProtected, 1)
 		deviceCall(mt, release)
 	}
-	return &Lease{Device: dev, Context: ctx, Software: software, refs: 1}
 }
 
 // Keep Go storage passed as a COM out-parameter alive until the call returns.
 //
 //go:uintptrescapes
-func deviceCall(object uintptr, slot uintptr, args ...uintptr) uintptr {
-	vtable := *(*uintptr)(unsafe.Pointer(object))
-	method := *(*uintptr)(unsafe.Pointer(vtable + slot*unsafe.Sizeof(object)))
+func deviceCall(object uintptr, index int, args ...uintptr) uintptr {
+	vtable := *(*uintptr)(*(*unsafe.Pointer)(unsafe.Pointer(&object)))
+	method := *(*uintptr)(unsafe.Add(*(*unsafe.Pointer)(unsafe.Pointer(&vtable)), index*int(unsafe.Sizeof(object))))
 	result, _, _ := syscall.SyscallN(method, append([]uintptr{object}, args...)...)
 	return result
 }

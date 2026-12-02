@@ -18,12 +18,13 @@ import (
 // which a device for each window would cost each window. So do what never
 // changes once made, the shaders, the input layout and the states, while
 // each renderer keeps its swap chain and what its frames change: its
-// buffers, textures and queries. The hardware device can outlive the renderers
-// while the Windows compositor holds its own lease.
+// buffers, textures and queries. The Windows compositor borrows the same
+// hardware device, which goes with its last borrower.
 //
 // Renderers draw on the main thread, one frame at a time, so the context
-// they share needs no lock of theirs, and each frame binds all the state it
-// draws with. The device is multithread protected all the same
+// they share needs no lock of theirs (Frames, which draws on threads of
+// its own, has a device of its own: ownDevice), and each frame binds all
+// the state it draws with. The device is multithread protected all the same
 // (ID3D10Multithread): Direct3D then serializes each call to the context
 // with DXGI's calls on the device's swap chains, so that a swap chain may
 // present or resize its buffers on another thread while other windows draw.
@@ -43,7 +44,7 @@ import (
 type sharedDevice struct {
 	device, ctx, ctx1, factory uintptr
 	warp                       bool
-	lease                      *device.Lease
+	lease                      *device.Lease // nil for Frames, which own the native objects
 	// refs counts the renderers holding the device.
 	refs int
 
@@ -76,7 +77,6 @@ var deviceRemoved = func(d *sharedDevice) bool {
 // newDeviceOnGPU makes a device on the GPU only, for one drawing with WARP
 // to be replaced; tests replace it.
 var newDeviceOnGPU = device.AcquireOnGPU
-
 var newDevice = device.Acquire
 
 // acquireDevice returns the device new renderers share, which the caller
@@ -92,18 +92,45 @@ func acquireDevice() (*sharedDevice, error) {
 		devices.current, d = nil, nil
 	}
 	if d != nil && d.warp {
-		if n, err := newSharedDevice(newDeviceOnGPU()); err == nil {
+		if n, err := newWindowDevice(newDeviceOnGPU()); err == nil {
 			devices.current, d = n, n
 		}
 	}
 	if d == nil {
 		var err error
-		if d, err = newSharedDevice(newDevice()); err != nil {
+		if d, err = newWindowDevice(newDevice()); err != nil {
 			return nil, err
 		}
 		devices.current = d
 	}
 	d.refs++
+	return d, nil
+}
+
+func newWindowDevice(lease *device.Lease, err error) (*sharedDevice, error) {
+	if err != nil {
+		return nil, err
+	}
+	return newSharedDevice(lease.Device, lease.Context, lease.Software, lease)
+}
+
+// ownDevice returns a device of the caller's own, which no other renderer
+// shares, for a renderer drawing on a thread of its own, as Frames does
+// for videos, on as many threads as a render draws frames at once: the
+// immediate context of a shared device is drawn with on the main thread
+// alone. Multithread protection serializes each call to it, not the
+// calls that set a frame's state and draw with it, which would interleave
+// with another thread's. The caller releases it with releaseDevice.
+func ownDevice() (*sharedDevice, error) {
+	dev, ctx, warp, err := device.New()
+	if err != nil {
+		return nil, err
+	}
+	d, err := newSharedDevice(dev, ctx, warp, nil)
+	if err != nil {
+		return nil, err
+	}
+	d.refs = 1
 	return d, nil
 }
 
@@ -127,13 +154,11 @@ func (d *sharedDevice) replaced() bool {
 	return devices.current != d || d.lease.Replaced()
 }
 
-// newSharedDevice initializes the renderer's resources for its device lease.
-// If initialization fails, it releases the lease along with the resources.
-func newSharedDevice(lease *device.Lease, err error) (*sharedDevice, error) {
-	if err != nil {
-		return nil, err
-	}
-	d := &sharedDevice{device: lease.Device, ctx: lease.Context, warp: lease.Software, lease: lease}
+// newSharedDevice makes what renderers draw with on the device dev, whose
+// immediate context is ctx. On failure it releases the lease or the device
+// and context the caller gave it.
+func newSharedDevice(dev, ctx uintptr, warp bool, lease *device.Lease) (*sharedDevice, error) {
+	d := &sharedDevice{device: dev, ctx: ctx, warp: warp, lease: lease}
 	if err := d.init(); err != nil {
 		d.free()
 		return nil, err
@@ -142,6 +167,9 @@ func newSharedDevice(lease *device.Lease, err error) (*sharedDevice, error) {
 }
 
 func (d *sharedDevice) init() error {
+	if d.lease == nil || d.warp {
+		device.ProtectContext(d.device)
+	}
 	// The factory that made the device's adapter makes the swap chains.
 	var dxgiDev, adapter uintptr
 	if failed(call(d.device, 0, uintptr(unsafe.Pointer(&iidIDXGIDevice)), uintptr(unsafe.Pointer(&dxgiDev)))) {
@@ -250,9 +278,14 @@ func (d *sharedDevice) free() {
 		&d.blurPS, &d.downPS, &d.passVS, &d.ps, &d.vs, &d.factory, &d.ctx1} {
 		free(p)
 	}
-	d.lease.Release()
-	d.lease = nil
-	d.ctx, d.device = 0, 0
+	if d.lease != nil {
+		d.lease.Release()
+		d.lease = nil
+		d.ctx, d.device = 0, 0
+		return
+	}
+	free(&d.ctx)
+	free(&d.device)
 }
 
 // useDevice has r draw on d, with what d holds.

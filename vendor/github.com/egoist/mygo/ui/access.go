@@ -192,6 +192,11 @@ const (
 	// when a window has several. Screen readers list it among the
 	// window's landmarks, and jump to it.
 	RoleComplementary
+	// RoleForm is the landmark holding a form, a sign-in pane or a
+	// settings sheet, as HTML's form: a landmark with a Label, and a
+	// group without one, as ARIA's rule for a form. Screen readers list
+	// it among the window's landmarks, and jump to it.
+	RoleForm
 )
 
 // tabular reports whether elements of a role hold rows of cells: tables,
@@ -480,7 +485,7 @@ func (e *node) Multiselectable(on bool) *node {
 // a menu that keeps the focus itself, as a combobox's input does. Call it
 // once d is built, inside the element or in its popup.
 func (e *node) ActiveDescendant(d *node) *node {
-	e.activeDescendant = d
+	e.activeDescendant = refTo(d)
 	return e
 }
 
@@ -500,8 +505,8 @@ func (e *node) RoleDescription(s string) *node {
 // narrows. Screen readers offer to move to it. Call it once target is
 // built, once for each element it controls.
 func (e *node) Controls(target *node) *node {
-	if target != nil && !slices.Contains(e.controls, target) {
-		e.controls = append(e.controls, target)
+	if target != nil && !slices.Contains(e.controls, refTo(target)) {
+		e.controls = append(e.controls, refTo(target))
 	}
 	return e
 }
@@ -599,6 +604,8 @@ func (e *node) accessRole() (platform.AccessRole, bool) {
 		return platform.RoleContentInfo, true
 	case RoleComplementary:
 		return platform.RoleComplementary, true
+	case RoleForm:
+		return platform.RoleForm, true
 	default:
 		return platform.AccessRole(e.role - RoleGroup), true
 	}
@@ -629,17 +636,19 @@ func cellRole(r platform.AccessRole) bool {
 
 // leafRole reports whether elements of a role take the text inside them
 // as their name, rather than showing it as elements of its own. Column
-// and row headers and headings show what is inside them too, as their
-// children are not presentational in ARIA: buttons in them, as a header's
-// sort button, can be reached.
+// and row headers, headings and links show what is inside them too, as
+// their children are not presentational in ARIA: buttons in them, as a
+// header's sort button, can be reached, and so can the heading of a card
+// that is a link.
 func leafRole(r platform.AccessRole) bool {
 	switch r {
 	case platform.RoleGroup, platform.RoleList, platform.RoleScroll, platform.RoleDialog, platform.RoleAlertDialog, platform.RolePopup, platform.RoleStatus,
 		platform.RoleTabList, platform.RoleTable, platform.RoleRow, platform.RoleCell, platform.RoleColumnHeader, platform.RoleRowHeader, platform.RoleTree,
-		platform.RoleListItem, platform.RoleToolbar, platform.RoleRadioGroup, platform.RoleMenu, platform.RoleMenuBar, platform.RoleHeading, platform.RoleNavigation,
+		platform.RoleListItem, platform.RoleToolbar, platform.RoleRadioGroup, platform.RoleMenu, platform.RoleMenuBar, platform.RoleHeading, platform.RoleLink, platform.RoleNavigation,
 		platform.RoleRegion, platform.RoleLog, platform.RoleTimer, platform.RoleAlert, platform.RoleSearch,
 		platform.RoleArticle, platform.RoleGrid, platform.RoleTreeGrid, platform.RoleDeletion, platform.RoleInsertion, platform.RoleTabPanel,
-		platform.RoleMain, platform.RoleBanner, platform.RoleContentInfo, platform.RoleComplementary:
+		platform.RoleMain, platform.RoleBanner, platform.RoleContentInfo, platform.RoleComplementary,
+		platform.RoleForm:
 		return false
 	}
 	return true
@@ -760,7 +769,7 @@ func (rt *engine) accessTree() *platform.AccessTree {
 		// A list choosing rows with the arrows has the focus for them:
 		// assistive technology follows the row chosen, as the arrows move
 		// the choice, while it shows.
-		if f := focused.rowsOfElement(); f != nil && f.s.cursor() != nil {
+		if f := focused.rowsOfElement(); f != nil && f.s != nil && f.s.cursor() != nil {
 			for _, r := range f.rows {
 				if r.i == *f.s.cursor() {
 					focus = r.e.id
@@ -768,7 +777,7 @@ func (rt *engine) accessTree() *platform.AccessTree {
 			}
 		}
 		// A combobox has the focus for the option its arrows are on.
-		if focused != nil && focused.activeDescendant != nil {
+		if focused != nil && focused.activeDescendant.id != 0 {
 			focus = focused.activeDescendant.id
 		}
 		for _, id := range []uint64{focus, rt.focused} {
@@ -924,7 +933,7 @@ func (rt *engine) accessDetails(e *node, n *platform.AccessNode) {
 	for _, c := range e.controls {
 		n.Controls = append(n.Controls, c.id)
 	}
-	if f := e.nameFrom; f != nil {
+	if f := e.resolve(e.nameFrom); f != nil {
 		switch {
 		case n.Label == "" || e.labelledBy && f.nameOf() != "":
 			n.Label = f.nameOf()
@@ -949,11 +958,12 @@ func (rt *engine) accessDetails(e *node, n *platform.AccessNode) {
 	if e.chooseMany {
 		n.States |= platform.AccessMultiselectable
 	}
-	// Rows and items of lists, column and row headers, headings and
+	// Rows and items of lists, column and row headers, headings, links and
 	// statuses are named by their content, as leaves are, but show what is
-	// inside them too, as a toast's button or a header's sort button.
+	// inside them too, as a toast's button, a header's sort button or the
+	// heading of a card that is a link.
 	if n.Label == "" && (leafRole(n.Role) || n.Role == platform.RoleListItem || n.Role == platform.RoleRow || n.Role == platform.RoleColumnHeader ||
-		n.Role == platform.RoleRowHeader || n.Role == platform.RoleHeading || n.Role == platform.RoleStatus) {
+		n.Role == platform.RoleRowHeader || n.Role == platform.RoleHeading || n.Role == platform.RoleLink || n.Role == platform.RoleStatus) {
 		n.Label = e.innerText()
 	}
 	if n.Label == "" && e.kind == kindText {
@@ -961,8 +971,8 @@ func (rt *engine) accessDetails(e *node, n *platform.AccessNode) {
 		// node of its own.
 		n.Label = e.text
 	}
-	if n.Role == platform.RoleRegion && n.Label == "" {
-		n.Role = platform.RoleGroup // only a region with a name is a landmark
+	if (n.Role == platform.RoleRegion || n.Role == platform.RoleForm) && n.Label == "" {
+		n.Role = platform.RoleGroup // only a region or form with a name is a landmark
 	}
 	switch e.checked {
 	case 2:
@@ -1005,11 +1015,13 @@ func (rt *engine) accessDetails(e *node, n *platform.AccessNode) {
 	}
 	if f := e.rowsOf; f != nil {
 		n.SetSize = f.n
-		if f.s.cursor() != nil {
-			n.States |= platform.AccessSelectable // as do its rows
-		}
-		if f.s.Selection != nil {
-			n.States |= platform.AccessMultiselectable
+		if f.s != nil {
+			if f.s.cursor() != nil {
+				n.States |= platform.AccessSelectable // as do its rows
+			}
+			if f.s.Selection != nil {
+				n.States |= platform.AccessMultiselectable
+			}
 		}
 	}
 	if e.flags&flagChoosable != 0 || e.role == RoleOption {
@@ -1017,7 +1029,7 @@ func (rt *engine) accessDetails(e *node, n *platform.AccessNode) {
 	}
 	// What a scroll container built out of view, as the rows of a list
 	// beyond its edges.
-	if st := e.st; (st.vw <= 0 || st.vh <= 0) && e.w > 0 && e.h > 0 {
+	if be := accessBoundsNode(e); (be.st.vw <= 0 || be.st.vh <= 0) && be.w > 0 && be.h > 0 {
 		n.States |= platform.AccessOffscreen
 	}
 	// An element of your own that shows a value it does not let the user
@@ -1127,7 +1139,9 @@ func accessRelations(e *node, n *platform.AccessNode) {
 	var desc innerTexts
 	for _, d := range e.describedBy {
 		n.DescribedBy = append(n.DescribedBy, d.id)
-		desc.add(d.describes())
+		if t := e.resolve(d); t != nil {
+			desc.add(t.describes())
+		}
 	}
 	n.Description = joinDescription(n.Description, desc.String())
 	if !e.invalid {
@@ -1136,7 +1150,9 @@ func accessRelations(e *node, n *platform.AccessNode) {
 	var msg innerTexts
 	for _, m := range e.errorMessage {
 		n.ErrorMessage = append(n.ErrorMessage, m.id)
-		msg.add(m.describes())
+		if t := e.resolve(m); t != nil {
+			msg.add(t.describes())
+		}
 	}
 	n.Description = joinDescription(msg.String(), n.Description)
 }

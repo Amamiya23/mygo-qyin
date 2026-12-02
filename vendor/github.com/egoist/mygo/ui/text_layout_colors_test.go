@@ -20,7 +20,7 @@ func TestTextLayoutRetainedPaintPreservesPainting(t *testing.T) {
 		{"transparent spans", []Span{{Text: "hidden ", colorSet: true}, {Text: "visible", Color: RGB(20, 100, 180).Alpha(0.4)}}},
 		{"decorated spans", []Span{
 			{Text: "shadow ", Shadow: NewTextShadow(1, 2, 2, RGB(20, 30, 40).Alpha(0.5))},
-			{Text: "outline ", Color: RGB(90, 100, 150).Alpha(0.6), strokeWidth: 1, strokeColor: RGB(80, 30, 10), strokeSet: true},
+			{Text: "outline ", Color: RGB(90, 100, 150).Alpha(0.6), Stroke: NewTextStroke(1, RGB(80, 30, 10))},
 			{Text: "marked السّلام e\u0301", WavyUnderline: true, Strikethrough: true, Background: RGB(220, 210, 180), PaddingX: 2, Radius: 2},
 		}},
 	} {
@@ -66,7 +66,7 @@ func TestTextLayoutColorsPreservesShapedPainting(t *testing.T) {
 		{"wrapped", []Span{{Text: "春日影 "}, {Text: "a longer "}, {Text: "sentence 👩‍👩‍👧‍👦"}, {Text: " e\u0301"}}, TextShape{Width: 100, Align: Center}},
 		{"decorated", []Span{
 			{Text: "shadow ", Shadow: NewTextShadow(1, 2, 2, RGB(20, 30, 40).Alpha(0.5))},
-			{Text: "outline ", strokeWidth: 1, strokeColor: RGB(80, 30, 10), strokeSet: true},
+			{Text: "outline ", Stroke: NewTextStroke(1, RGB(80, 30, 10))},
 			{Text: "marked ", WavyUnderline: true, Strikethrough: true, Background: RGB(220, 210, 180), PaddingX: 2, Radius: 2},
 			{Text: "up", Size: 16, BaselineShift: 5},
 		}, TextShape{Width: 220}},

@@ -2080,6 +2080,22 @@ func (msgs Messages) Copied() string {
 	return Catalog.Format(msgs.locale, "copied", nil)
 }
 
+// FrontMatter says "Front matter"
+// in the language the app shows.
+//
+// Names the collapsible block of a view of Markdown that holds a document's
+// front matter, the metadata at its start.
+func FrontMatter() string { return In(i18n.Locale()).FrontMatter() }
+
+// FrontMatter says "Front matter"
+// in the language of msgs.
+//
+// Names the collapsible block of a view of Markdown that holds a document's
+// front matter, the metadata at its start.
+func (msgs Messages) FrontMatter() string {
+	return Catalog.Format(msgs.locale, "frontMatter", nil)
+}
+
 // CopyAsMarkdown says "Copy as Markdown"
 // in the language the app shows.
 //
@@ -2688,6 +2704,24 @@ func SelectFolder() string { return In(i18n.Locale()).SelectFolder() }
 // The title of the dialog that chooses a folder.
 func (msgs Messages) SelectFolder() string {
 	return Catalog.Format(msgs.locale, "selectFolder", nil)
+}
+
+// NotAFolder says "This location can’t be chosen. Choose a folder instead."
+// in the language the app shows.
+//
+// What the dialog that chooses a folder says on Windows, staying open, when
+// the user chooses a place that is not a folder of a disk or a network
+// share, as This PC.
+func NotAFolder() string { return In(i18n.Locale()).NotAFolder() }
+
+// NotAFolder says "This location can’t be chosen. Choose a folder instead."
+// in the language of msgs.
+//
+// What the dialog that chooses a folder says on Windows, staying open, when
+// the user chooses a place that is not a folder of a disk or a network
+// share, as This PC.
+func (msgs Messages) NotAFolder() string {
+	return Catalog.Format(msgs.locale, "notAFolder", nil)
 }
 
 // ClearTerminal says "Clear"

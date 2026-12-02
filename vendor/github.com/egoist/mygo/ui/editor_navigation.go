@@ -1,9 +1,9 @@
 package ui
 
 import (
-	"runtime"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/text"
 )
 
@@ -21,6 +21,13 @@ func (ed *editor) selection() (int, int) {
 }
 
 func (ed *editor) selectAll() { ed.editorSelection = editorSelection{caret: ed.buf.n} }
+
+// takesUnclaimed reports whether the editor handles a key it leaves to
+// shortcuts (wants) when no shortcut takes it: PageUp and PageDown with a
+// modifier page its text then, as they did before shortcuts came first.
+func (ed *editor) takesUnclaimed(k keyEvent) bool {
+	return !ed.readOnly && (k.key == KeyPageUp || k.key == KeyPageDown) && k.mods&^Shift != 0
+}
 
 // wants reports whether the editor handles a key, rather than letting it
 // reach shortcuts.
@@ -43,11 +50,18 @@ func (ed *editor) wants(k keyEvent) bool {
 	case KeyLeft, KeyRight:
 		// But Alt and an arrow, which go back and forward outside of macOS,
 		// where they move by words.
-		return m != Alt || runtime.GOOS == "darwin"
+		return m != Alt || platform.MacKeys
 	case KeyHome, KeyEnd, KeyDelete:
 		return true
-	case KeyUp, KeyDown, KeyPageUp, KeyPageDown:
+	case KeyUp, KeyDown:
 		return ed.multiline || m != 0
+	case KeyPageUp, KeyPageDown:
+		// With a modifier they go to shortcuts, as Ctrl+PageDown switching
+		// tabs, but Alt on macOS, where it pages the text as in NSTextView.
+		if m == 0 {
+			return ed.multiline
+		}
+		return m == Alt && platform.MacKeys
 	case KeyEnter:
 		return m == 0
 	case KeyTab, KeyEscape:
@@ -61,13 +75,13 @@ func (ed *editor) wants(k keyEvent) bool {
 			return true
 		}
 	}
-	if m == Ctrl && runtime.GOOS == "darwin" {
+	if m == Ctrl && platform.MacKeys {
 		if _, ok := emacsKeys[k.key]; ok || k.key == KeyA || k.key == KeyE || k.key == KeyK {
 			return true
 		}
 	}
 	// Printable keys type text, which comes as TextInput.
-	return m == 0 || m == Alt && runtime.GOOS == "darwin"
+	return m == 0 || m == Alt && platform.MacKeys
 }
 
 func (ed *editor) move(to int, extend bool) {
@@ -85,7 +99,19 @@ func (ed *editor) move(to int, extend bool) {
 	}
 }
 
-// lineEdges returns the edges of the visual line holding rune i.
+// moveToLineEnd moves the caret to e, the end of its visual line, drawn
+// there rather than at the start of the next line when the paragraph wraps
+// at e.
+func (ed *editor) moveToLineEnd(e int, extend bool) {
+	ed.move(e, extend)
+	ed.caretAffinity = text.Upstream
+	if !extend {
+		ed.anchorAffinity = text.Upstream
+	}
+}
+
+// lineEdges returns the edges of the visual line holding rune i, the one
+// the caret is drawn on when i is the caret.
 func (ed *editor) lineEdges(i int) (int, int) {
 	if ed.area != nil {
 		return ed.area.lineEdges(ed, i)
@@ -93,7 +119,11 @@ func (ed *editor) lineEdges(i int) (int, int) {
 	if ed.layout == nil || len(ed.layout.Lines) == 0 {
 		return 0, ed.buf.n
 	}
-	li := ed.layout.LineAt(ed.displayIndex(i))
+	affinity := text.Downstream
+	if i == ed.caret {
+		affinity = ed.caretAffinity
+	}
+	li := ed.layout.CaretLine(text.CaretPosition{Index: ed.displayIndex(i), Affinity: affinity})
 	line := ed.layout.Lines[li]
 	return ed.textIndex(line.Start), ed.textIndex(line.End)
 }
@@ -166,7 +196,7 @@ var emacsKeys = map[Key]Key{KeyB: KeyLeft, KeyF: KeyRight, KeyP: KeyUp, KeyN: Ke
 func (ed *editor) key(c *context, st *state, k editEvent) {
 	shift := k.mods&Shift != 0
 	m := k.mods &^ Shift
-	mac := runtime.GOOS == "darwin"
+	mac := platform.MacKeys
 	if mac && m == Ctrl {
 		if to, ok := emacsKeys[k.key]; ok {
 			k.key, m = to, 0
@@ -193,7 +223,7 @@ func (ed *editor) key(c *context, st *state, k editEvent) {
 			if !forward {
 				ed.move(s, shift)
 			} else {
-				ed.move(e, shift)
+				ed.moveToLineEnd(e, shift)
 			}
 		case word && !forward:
 			ed.move(b.prevWord(ed.caret), shift)
@@ -245,7 +275,7 @@ func (ed *editor) key(c *context, st *state, k editEvent) {
 		if k.key == KeyHome {
 			ed.move(s, shift)
 		} else {
-			ed.move(e, shift)
+			ed.moveToLineEnd(e, shift)
 		}
 		return
 	case KeyBackspace:
@@ -366,7 +396,7 @@ func (ed *editor) command(c *context, name string) {
 			}
 		}
 		if s != "" {
-			ed.insert(s)
+			ed.paste(s)
 		}
 	case "selectAll":
 		ed.selectAll()

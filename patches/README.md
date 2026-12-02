@@ -1,22 +1,24 @@
 # MyGo 本地补丁
 
-当前依赖为 [MyGo v0.10.0](https://github.com/egoist/mygo/releases/tag/v0.10.0)。
+当前依赖为 [MyGo v0.11.0](https://github.com/egoist/mygo/releases/tag/v0.11.0)。
 以下补丁均已应用到受 Git 跟踪的 `vendor/github.com/egoist/mygo`，
-路径相对 MyGo 根目录，可应用到干净的 v0.10.0。
+路径相对 MyGo 根目录，可应用到干净的 v0.11.0。
 
 | 补丁 | 用途 |
 | --- | --- |
-| `mygo-v0.10.0-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
-| `mygo-v0.10.0-linux-layer-drag.patch` | 沿用上游 layer-shell 移动和缩放，保留面板边界约束与 xdg-output 逻辑坐标，修复 KDE 分数缩放下的底边定位与恢复。 |
-| `mygo-v0.10.0-macos-dev-icon.patch` | 开发包优先选择 `macos.icon` 的 `-dev` 兄弟文件，正确读取和缓存 ICNS，并监听文件或资产目录变化。 |
-| `mygo-v0.10.0-windows-state-compat.patch` | 将旧版本地补丁保存的 `windowsBounds` 读入上游 `pixel*` 字段；已有 `pixel*` 优先，下次保存使用上游格式。 |
-| `mygo-v0.10.0-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态，退出前进程被结束时仍可恢复。 |
-| `mygo-v0.10.0-windows-acrylic-flyout.patch` | 为支持系统背板的亚克力弹层保留隐藏的窗口标题框架，恢复 Windows DWM 的桌面模糊。 |
-| `mygo-v0.10.0-desktop-audio.patch` | 在上游新版重采样与输出实现上保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
-| `mygo-v0.10.0-render-resource-lifetime.patch` | 在预算压力下跨开关复用闲置遮罩，固定坐标裁剪保留可复用尺寸；D3D11 / GL / Metal 清理退场的临时纹理及离屏层，保留新版视频处理。 |
-| `mygo-v0.10.0-retained-text-colors.patch` | 为保留的 TextLayout 缓存原绘制元数据并增加逐 span 前景色覆盖，外部歌词逐字淡入及重复描边时复用整行 shaping 与静态绘制信息。 |
-| `mygo-v0.10.0-glyph-color-damage.patch` | 字形几何与 atlas 不变时，将单纯前景色变化的重绘区域细化到变化字形；保留原场景、字形顺序与绘制效果。 |
-| `mygo-v0.10.0-windows-shared-d3d11.patch` | Windows 合成器与原生 UI 渲染器共用硬件 D3D11 设备及 immediate context（前提：合成器仅做 `UpdateSubresource` 等不修改管线状态的操作，不打断渲染器帧内状态）。设备移除后各自重建，WARP 设备各自管理。 |
+| `mygo-v0.11.0-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
+| `mygo-v0.11.0-linux-layer-drag.patch` | 沿用上游 layer-shell 移动和缩放，保留面板边界约束与 xdg-output 逻辑坐标，修复 KDE 分数缩放下的底边定位与恢复。 |
+| `mygo-v0.11.0-macos-dev-icon.patch` | 开发包优先选择 `macos.icon` 的 `-dev` 兄弟文件，正确读取和缓存 ICNS，并监听文件或资产目录变化。 |
+| `mygo-v0.11.0-windows-state-compat.patch` | 将旧版本地补丁保存的 `windowsBounds` 读入上游 `pixel*` 字段；已有 `pixel*` 优先，下次保存使用上游格式。 |
+| `mygo-v0.11.0-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态，退出前进程被结束时仍可恢复。 |
+| `mygo-v0.11.0-windows-acrylic-flyout.patch` | 为支持系统背板的亚克力弹层保留隐藏的窗口标题框架，恢复 Windows DWM 的桌面模糊。 |
+| `mygo-v0.11.0-desktop-audio.patch` | 在上游新版重采样与输出实现上保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
+| `mygo-v0.11.0-render-resource-lifetime.patch` | 在预算压力下跨开关复用闲置遮罩，固定坐标裁剪保留可复用尺寸；D3D11 / GL / Metal 清理退场的临时纹理及离屏层，保留新版视频和上游 D3D11 闲置纹理清理。 |
+| `mygo-v0.11.0-retained-text-colors.patch` | 为保留的 TextLayout 缓存原绘制元数据并增加逐 span 前景色覆盖，外部歌词逐字淡入及重复描边时复用整行 shaping 与静态绘制信息。 |
+| `mygo-v0.11.0-glyph-color-damage.patch` | 字形几何与 atlas 不变时，将单纯前景色变化的重绘区域细化到变化字形；保留原场景、字形顺序与绘制效果。 |
+
+v0.11.0 已包含 Windows 合成器与原生 UI 渲染器共享硬件 D3D11 设备的
+[上游 PR #2596](https://github.com/egoist/mygo/pull/2596)，由正式版接替原 `windows-shared-d3d11` 本地补丁。
 
 v0.9.2 已包含上游 Tester 同名内联链接目标修复（#1488）和解析裁剪优化（#1489），
 因此移除 `tester-label-target`、`analytic-clip` 两份本地补丁。新版按后端能力处理
@@ -26,7 +28,7 @@ v0.9.2 已包含上游 Tester 同名内联链接目标修复（#1488）和解析
 
 ```powershell
 go mod vendor
-Get-ChildItem patches/mygo-v0.10.0-*.patch | ForEach-Object {
+Get-ChildItem patches/mygo-v0.11.0-*.patch | ForEach-Object {
     git apply --check --directory=vendor/github.com/egoist/mygo $_.FullName
     if ($LASTEXITCODE -ne 0) { throw "补丁检查失败：$($_.Name)" }
     git apply --directory=vendor/github.com/egoist/mygo $_.FullName
