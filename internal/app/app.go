@@ -70,6 +70,7 @@ type app struct {
 	notch         *notch
 	desktopLyrics *desktopLyrics
 	taskbarLyrics *taskbarLyrics
+	thumbnailBar  thumbnailBar
 	tray          *mygo.Tray // the icon in the menu bar or notification area, while it shows
 	art           *artCache
 	pl            *player.Player
@@ -282,6 +283,7 @@ func (a *app) resumeMainWindow() {
 
 // playerChanged keeps every window in sync, including seeks while paused.
 func (a *app) playerChanged() {
+	a.syncThumbnailBar()
 	if a.desktopLyrics != nil {
 		a.desktopLyrics.revision++
 	}
@@ -379,6 +381,12 @@ func Run() error {
 			BackgroundColor:      "light-dark(#fbfdfc, #101211)",
 			Content:              ui.View(a.view),
 		})
+		if runtime.GOOS == "windows" {
+			a.thumbnailBar.set = a.win.SetThumbBar
+			a.thumbnailBar.dark = taskbarUsesDarkTheme
+			a.thumbnailBar.offTheme = mygo.Theme.OnUpdated(a.syncThumbnailBar)
+			a.syncThumbnailBar()
+		}
 		if solidSidebar {
 			a.win.SetVibrancy(mygo.VibrancyNone)
 			a.win.OnReadyToShow(a.win.Show)
@@ -422,6 +430,10 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		if a.thumbnailBar.offTheme != nil {
+			a.thumbnailBar.offTheme()
+			a.thumbnailBar.offTheme = nil
+		}
 		if a.desktopLyrics != nil {
 			a.desktopLyrics.destroy()
 		}

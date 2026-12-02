@@ -781,6 +781,10 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 	p.instrumental = false
 	p.pending = from
 	p.announce(&t, nil)
+	// Surface the playback intent while the stream is still loading.
+	if p.Changed != nil {
+		p.Changed()
+	}
 	p.refill()
 
 	cache := p.Cache

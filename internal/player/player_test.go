@@ -781,6 +781,9 @@ func TestLoadSkippingPausedAndErrorClassification(t *testing.T) {
 		p.Quality = func() string { return "standard" }
 		p.Changed = func() { synced++ }
 		p.PlayQueue(tracks, 0)
+		if synced == 0 || !p.Loading() || !p.Playing() {
+			t.Fatal("playback intent was not published before the stream loaded")
+		}
 		drain(t, ch, func() bool { return !p.Loading() && synced > 0 })
 		if calls != 1 {
 			t.Fatalf("PlayQueue with ErrLoginRequired called songURL %d times, want 1", calls)
