@@ -357,7 +357,7 @@ func (a *app) accountRow(c *ui.Context, glide *hoverGlideTarget) {
 	b := ui.ButtonBase(c.Key("account")).Height(40).PaddingX(8).Gap(10).Radius(10).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
 	glide.row(b, a.accountOpen, b.Hovered())
 	if a.accountOpen {
-		b.Background(a.sidebarSurface(c, p.hover, 0.035))
+		b.Background(a.sidebarColors(c).accountOpenBg)
 	}
 	fg := sidebarForeground(b, p, p.muted, true)
 	if a.profile == nil {

@@ -101,9 +101,10 @@ type app struct {
 	likedPrograms, askedPrograms map[int64]bool
 	programLikeGen               map[int64]int
 
-	daily       []qqmusic.Track
-	dailySpin   spinState // the record on the daily card
-	dailyBars   barState  // the bars on its play button
+	daily         []qqmusic.Track
+	dailySpin     spinState          // the record on the daily card
+	dailyBars     barState           // the bars on its play button
+	dailyBackdrop dailyBackdropCache // cached shader backdrop for the home daily card
 	featured    []qqmusic.Playlist
 	charts      []qqmusic.Playlist
 	homeErr     string

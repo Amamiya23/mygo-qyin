@@ -188,9 +188,9 @@ func TestQuietHoverLyrics(t *testing.T) {
 	}
 }
 
-// The sidebar capsule moves between items and fades on leave over both solid and acrylic.
+// The sidebar capsule moves between items and fades on leave over solid, mica and acrylic.
 func TestQuietHoverSidebarGlide(t *testing.T) {
-	for _, material := range []string{"solid", "acrylic"} {
+	for _, material := range []string{"solid", "mica", "acrylic"} {
 		t.Run(material, func(t *testing.T) {
 			a := newTestApp()
 			a.settings = defaultSettings()
@@ -199,14 +199,21 @@ func TestQuietHoverSidebarGlide(t *testing.T) {
 			tt := ui.NewTester(func(c *ui.Context) {
 				a.pal = paletteFor(c.Theme())
 				bg := a.pal.sidebar
-				if material == "solid" {
+				switch material {
+				case "solid":
 					bg = radixGray(a.pal.dark, 3)
+				case "mica":
+					bg = ui.Hex("#202020")
 				}
 				ui.Column(c).Fill().Background(bg).Children(func() { a.sidebar(c) })
 			}, 240, 480)
 			tt.SetDark(true)
-			tt.SetVibrancy(material == "acrylic")
+			tt.SetVibrancy(material != "solid")
 			tt.Frame()
+			home, ok := tt.Find("首页")
+			if !ok {
+				t.Fatal("home sidebar item missing")
+			}
 			daily, ok := tt.Find("每日推荐")
 			if !ok {
 				t.Fatal("daily sidebar item missing")
@@ -216,9 +223,13 @@ func TestQuietHoverSidebarGlide(t *testing.T) {
 				t.Fatal("radio sidebar item missing")
 			}
 			rest := tt.Image()
+			homeEdgeX, homeEdgeY := int(home.X+4), int(home.Y+home.H/2)
 			dailyEdgeX, dailyEdgeY := int(daily.X+4), int(daily.Y+daily.H/2)
 			radioEdgeX, radioEdgeY := int(radio.X+4), int(radio.Y+radio.H/2)
 			bg := rest.RGBAAt(dailyEdgeX, dailyEdgeY)
+			if rest.RGBAAt(homeEdgeX, homeEdgeY) == bg {
+				t.Fatalf("selected sidebar item did not stand out from background (%s)", material)
+			}
 
 			tt.Move(daily.X+30, daily.Y+daily.H/2)
 			tt.Advance(300 * time.Millisecond)

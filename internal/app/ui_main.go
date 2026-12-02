@@ -80,7 +80,7 @@ func (a *app) view(c *ui.Context) {
 			side.Children(func() { a.sidebar(c) })
 			// Keyed, so that a popover of the sidebar opening or closing
 			// keeps what the page and its bars hold, their edges' fades.
-			ui.Box(c.Key("main")).Grow(1).Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(a.sidebarSurface(c, p.hairline, 0.06)).Children(func() {
+			ui.Box(c.Key("main")).Grow(1).Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(a.sidebarColors(c).divider).Children(func() {
 				a.content(c)
 				// The bars float over the page, which scrolls under them:
 				// positioned, they paint over it.
@@ -218,12 +218,7 @@ func (a *app) sidebar(c *ui.Context) {
 	// Where nothing in it takes the press, the sidebar moves the window, as
 	// the title bar it reaches up into would.
 	side := ui.Column(c).Fill().Padding(top, 14, 14, 14).Gap(4).DragWindow()
-	p := a.pal
-	fill := radixGray(p.dark, 4)
-	if a.settings.sidebarVibrancy() != mygo.VibrancyNone {
-		fill = a.sidebarSurface(c, p.hover.Alpha(0.85), 0.068)
-	}
-	glide := hoverGlide(c, side, fill, 8, 220*time.Millisecond, 0, 0)
+	glide := hoverGlide(c, side, a.sidebarColors(c).hoverFill, 8, 220*time.Millisecond, 0, 0)
 	side.Children(func() {
 		a.searchField(c)
 
@@ -275,20 +270,12 @@ func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route, allowH
 }
 
 // styleSidebarItem gives navigation and playlists the same selection cue,
-// distinct from hover even over a colorful desktop material.
+// distinct from hover across solid, Mica and Acrylic surfaces.
 func (a *app) styleSidebarItem(c *ui.Context, b ui.Element, selected, allowHover bool) ui.Color {
 	p := a.pal
-	solid := a.settings.sidebarVibrancy() == mygo.VibrancyNone
 	bg := ui.Transparent
-	switch {
-	case selected && solid:
-		bg = radixGray(p.dark, 5)
-	case selected:
-		bg = p.bg.Alpha(0.4)
-		if p.dark {
-			bg = radixSage(true, 4).Alpha(0.65)
-		}
-		bg = a.sidebarSurface(c, bg, 0.09)
+	if selected {
+		bg = a.sidebarColors(c).selectedBg
 	}
 	// Keep the existing inset without drawing a frame around the selection.
 	b.Selected(selected).Border(1, ui.Transparent).Background(bg)
@@ -305,17 +292,98 @@ func sidebarForeground(b ui.Element, p palette, resting ui.Color, allowHover boo
 	return b.AnimateColor("fg", resting, ui.Animation{Duration: 120 * time.Millisecond})
 }
 
-// sidebarSurface lets the desktop's material show through quiet neutral
-// controls. Other window materials keep their existing surfaces.
-func (a *app) sidebarSurface(c *ui.Context, fallback ui.Color, opacity float32) ui.Color {
-	if !a.acrylicSidebar(c) {
-		return fallback
+type sidebarPalette struct {
+	hoverFill     ui.Color
+	selectedBg    ui.Color
+	accountOpenBg ui.Color
+	searchBg      ui.Color
+	searchHoverBg ui.Color
+	searchBorder  ui.Color
+	searchFocusBg ui.Color
+	divider       ui.Color
+}
+
+// sidebarColors returns material-aware neutral overlays for solid, Mica and
+// Acrylic sidebars in both light and dark appearances.
+func (a *app) sidebarColors(c *ui.Context) sidebarPalette {
+	dark := a.pal.dark
+	vibrancy := a.settings.sidebarVibrancy()
+	solid := vibrancy == mygo.VibrancyNone || !c.Vibrancy()
+	acrylic := !solid && runtime.GOOS == "windows" && vibrancy == mygo.VibrancyAcrylic
+
+	if !dark {
+		switch {
+		case solid:
+			return sidebarPalette{
+				hoverFill:     radixInk.Alpha(0.05),
+				selectedBg:    radixInk.Alpha(0.095),
+				accountOpenBg: radixInk.Alpha(0.065),
+				searchBg:      radixPaper.Alpha(0.82),
+				searchHoverBg: radixPaper.Alpha(0.92),
+				searchBorder:  radixInk.Alpha(0.10),
+				searchFocusBg: radixPaper,
+				divider:       radixInk.Alpha(0.08),
+			}
+		case acrylic:
+			return sidebarPalette{
+				hoverFill:     radixInk.Alpha(0.065),
+				selectedBg:    radixInk.Alpha(0.11),
+				accountOpenBg: radixInk.Alpha(0.075),
+				searchBg:      radixPaper.Alpha(0.68),
+				searchHoverBg: radixPaper.Alpha(0.82),
+				searchBorder:  radixInk.Alpha(0.11),
+				searchFocusBg: radixPaper,
+				divider:       radixInk.Alpha(0.07),
+			}
+		default: // Mica and macOS translucent sidebar
+			return sidebarPalette{
+				hoverFill:     radixInk.Alpha(0.055),
+				selectedBg:    radixInk.Alpha(0.10),
+				accountOpenBg: radixInk.Alpha(0.07),
+				searchBg:      radixPaper.Alpha(0.74),
+				searchHoverBg: radixPaper.Alpha(0.88),
+				searchBorder:  radixInk.Alpha(0.10),
+				searchFocusBg: radixPaper,
+				divider:       radixInk.Alpha(0.07),
+			}
+		}
 	}
-	tint := radixInk
-	if a.pal.dark {
-		tint = radixPaper
+
+	switch {
+	case solid:
+		return sidebarPalette{
+			hoverFill:     radixPaper.Alpha(0.065),
+			selectedBg:    radixPaper.Alpha(0.115),
+			accountOpenBg: radixPaper.Alpha(0.08),
+			searchBg:      radixPaper.Alpha(0.06),
+			searchHoverBg: radixPaper.Alpha(0.085),
+			searchBorder:  radixPaper.Alpha(0.09),
+			searchFocusBg: radixGray(true, 1),
+			divider:       radixPaper.Alpha(0.08),
+		}
+	case acrylic:
+		return sidebarPalette{
+			hoverFill:     radixPaper.Alpha(0.075),
+			selectedBg:    radixPaper.Alpha(0.125),
+			accountOpenBg: radixPaper.Alpha(0.09),
+			searchBg:      radixPaper.Alpha(0.075),
+			searchHoverBg: radixPaper.Alpha(0.10),
+			searchBorder:  radixPaper.Alpha(0.10),
+			searchFocusBg: radixGray(true, 1).Alpha(0.72),
+			divider:       radixPaper.Alpha(0.075),
+		}
+	default: // Mica and macOS translucent sidebar
+		return sidebarPalette{
+			hoverFill:     radixPaper.Alpha(0.07),
+			selectedBg:    radixPaper.Alpha(0.12),
+			accountOpenBg: radixPaper.Alpha(0.085),
+			searchBg:      radixPaper.Alpha(0.065),
+			searchHoverBg: radixPaper.Alpha(0.09),
+			searchBorder:  radixPaper.Alpha(0.09),
+			searchFocusBg: radixGray(true, 1).Alpha(0.72),
+			divider:       radixPaper.Alpha(0.075),
+		}
 	}
-	return tint.Alpha(opacity)
 }
 
 func (a *app) acrylicSidebar(c *ui.Context) bool {

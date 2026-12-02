@@ -129,12 +129,18 @@ func suggestionKey(kind string, id int64, mid string) string {
 // before.
 func (a *app) searchField(c *ui.Context) {
 	p := a.pal
-	field := ui.Row(c).Height(32).PaddingX(10).Gap(7).Radius(9).AlignItems(ui.Center).Margin(0, 0, 14, 0)
-	if c.Focused(a.searchBox) {
-		field.Background(p.bg).Shadow(0, 0, 0, 3, p.accent.Alpha(0.25)).Border(1, p.accent.Alpha(0.6))
-	} else {
-		field.Background(a.sidebarSurface(c, p.hover, 0.035)).Border(1, a.sidebarSurface(c, p.hairline, 0.025))
+	sp := a.sidebarColors(c)
+	field := ui.Row(c.Key("search-field")).Height(32).PaddingX(10).Gap(7).Radius(9).AlignItems(ui.Center).Margin(0, 0, 14, 0)
+	focused := c.Focused(a.searchBox)
+	bg, border := sp.searchBg, sp.searchBorder
+	if focused {
+		bg, border = sp.searchFocusBg, p.accent.Alpha(0.6)
+		field.Shadow(0, 0, 0, 3, p.accent.Alpha(0.25))
+	} else if field.Hovered() {
+		bg = sp.searchHoverBg
 	}
+	motion := ui.Animation{Duration: 120 * time.Millisecond}
+	field.Background(field.AnimateColor("bg", bg, motion)).Border(1, field.AnimateColor("border", border, motion))
 	field.Children(func() {
 		ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.muted)
 		cb := ui.ComboboxBase(c.Key("search"), &a.query)
