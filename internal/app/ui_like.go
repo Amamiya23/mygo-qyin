@@ -477,20 +477,10 @@ func (a *app) likeButton(c *ui.Context, tr *qqmusic.Track, size float32, color u
 	}
 	liked := a.isLiked(tr)
 	likedColor := radixRed(a.pal.dark, 9)
-	if len(surface) > 0 {
-		switch surface[0] {
-		case mediaSurface:
-			// Soften the red over artwork backdrops so it stays warm without clashing
-			// against muted or monochrome covers.
-			likedColor = radixRed(true, 11).Alpha(0.85)
-		case playerSurface, playerSelectedSurface:
-			// Match Now Playing's softer heart on the player bar across both appearances.
-			if a.pal.dark {
-				likedColor = radixRed(true, 11).Alpha(0.85)
-			} else {
-				likedColor = radixRed(false, 8).Alpha(0.92)
-			}
-		}
+	if len(surface) > 0 && surface[0] == mediaSurface {
+		// Keep Now Playing's artwork layer strictly monochrome white so every
+		// control harmonizes with any cover, while chrome surfaces stay red.
+		likedColor = white
 	}
 	icon, label := iconHeart, "喜欢"
 	if liked {
