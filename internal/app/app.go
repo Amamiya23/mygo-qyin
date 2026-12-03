@@ -317,6 +317,13 @@ func (a *app) canHideOnClose() bool {
 	return runtime.GOOS == "darwin" || a.tray != nil
 }
 
+// Breeze can clip KDE's window decoration SVGs when GTK uses the theme's
+// fixed background size. Fit the images within MyGo's native buttons,
+// keeping the theme's icons and states as well as GTK's window actions.
+const linuxWindowButtonsCSS = `headerbar.mygo-window-controls button.titlebutton {
+	background-size: contain;
+}`
+
 // Run runs the app until it quits.
 func Run() error {
 	// Starting the app again, as from its shortcut while it plays from the
@@ -325,6 +332,8 @@ func Run() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
+	// MyGo loads this sheet when GTK starts and reports any parse error.
+	mygo.Theme.SetGTKCSS(linuxWindowButtonsCSS)
 	moveOldData()
 	a := &app{
 		playlists:  map[int64]*qqmusic.Playlist{},
