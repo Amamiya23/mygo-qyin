@@ -85,6 +85,10 @@ func (a *app) nowPlayingLayer(c *ui.Context, open, settled bool) {
 	if t <= 0 && !open && was <= 0 || a.pl.Current() == nil {
 		// Closed: nothing to paint or click.
 		layer.Invisible()
+		if a.backdropCache.style != backdropFog {
+			// Drop the full-resolution backdrop when the page is no longer visible.
+			a.backdropCache.canvas, a.backdropCache.before = nil, nil
+		}
 		a.queueAt, a.wallState.track = -1, 0
 		return
 	}
@@ -462,26 +466,15 @@ func qualityBadge(c *ui.Context, st *qqmusic.Stream) {
 // stageBar is the slim bar along the foot of the stage: what plays, where
 // it is, and the controls.
 func (a *app) stageBar(c *ui.Context, tr *qqmusic.Track, art *artwork, accent ui.Color) {
-	const scrubHeight, coverSize, infoGap = 14, 44, 12
 	pl := a.pl
-	bmp := bitmap(art)
 	ui.Column(c).Padding(0, 48, 28, 48).Gap(10).Children(func() {
-		scrub := a.npRise(a.scrubber(c.Key("stage-scrub"), &a.npScrub, white.Alpha(0.18), white.Alpha(0.9), scrubHeight, accent.Mix(white, 0.35)), 2)
-		if a.npOpen {
-			titleX := float32(0)
-			if bmp != nil {
-				titleX = coverSize + infoGap
-			}
-			// The visible track sits inside the slider. Leave pageGap
-			// above the track at rest, with the toast aligned to the title.
-			c.SetToastAnchor(scrub, titleX, pageGap-(scrubHeight-4)/2)
-		}
+		a.npRise(a.scrubber(c.Key("stage-scrub"), &a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14, accent.Mix(white, 0.35)), 2)
 		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(infoGap).AlignItems(ui.Center).Children(func() {
-				if bmp != nil {
-					cov := a.npMorph(c, ui.Box(c.Key(tr.ID)).Size(coverSize, coverSize))
+			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
+				if bmp := bitmap(art); bmp != nil {
+					cov := a.npMorph(c, ui.Box(c.Key(tr.ID)).Size(44, 44))
 					in := artIn(cov, bmp)
-					cov.Children(func() { artImage(c, bmp, a.npRadius(c, 8, coverSize), in) })
+					cov.Children(func() { artImage(c, bmp, a.npRadius(c, 8, 44), in) })
 				}
 				a.npRise(ui.Row(c).Shrink(1).MinWidth(0).Gap(12).AlignItems(ui.Center), 3).Children(func() {
 					ui.Column(c).Shrink(1).MinWidth(0).Gap(2).Children(func() {
@@ -620,23 +613,24 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 	}
 	var active ui.Element
 	seeked := false
+	allowHover := scrollHoverAllowed(c, scroll, a.lyricScroll.Y+lag)
 	scroll.Children(func() {
 		ui.Column(c).Gap(6).Translate(0, -lag).Children(func() {
 			for i, l := range lines {
 				line := ui.ButtonBase(c.Key(i)).Column().AlignItems(ui.Start).Padding(10, 12).Radius(12).Gap(6).FocusRing(false).Label(l.Text)
 				on := i == cur
 				alpha := float32(0.28)
-				if on {
+				switch {
+				case on:
 					alpha = 1
-				} else if line.Hovered() {
-					alpha = 0.55
+				case line.Pressed():
+					alpha = 0.88
+				case line.FocusVisible() || (allowHover && line.Hovered()):
+					alpha = 0.72
 				}
 				if st.quiet {
 					// Nearly gone under a hot comment.
 					alpha *= quietFaded
-				}
-				if line.Hovered() {
-					line.Background(white.Alpha(0.06))
 				}
 				scale := float32(0.94)
 				if on {
@@ -886,8 +880,8 @@ func lyricsFollowButton(c *ui.Context, up bool) ui.Element {
 // among the others: a click plays one there, and the list stays as it is.
 func (a *app) queuePane(c *ui.Context) {
 	a.queueTracks(c, &a.queueList, &a.queueAt, palette{
-		text: white, muted: white.Alpha(0.55), faint: white.Alpha(0.4),
-		hover: white.Alpha(0.08), press: white.Alpha(0.12),
+		dark: true, text: white, muted: white.Alpha(0.55), faint: white.Alpha(0.4),
+		hover: white.Alpha(0.08),
 	}).Padding(8, 0, 40, 0)
 }
 
@@ -906,26 +900,46 @@ func (a *app) queueTracks(c *ui.Context, list *ui.ListState, lastAt *int, p pale
 		}
 		*lastAt = at
 	}
-	list.Key = func(row int) any { return order[row] }
-	return ui.List(c.Key("queue"), list, len(order), func(r int) {
+	view := ui.List(c.Key("queue"), list, len(order)).ItemKey(func(row int) any { return order[row] }).
+		Grow(1).MinHeight(0).TextColor(p.text).Gap(2)
+	scroll := ui.Local(view, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+	view.TrackScroll(scroll)
+	allowHover := scrollHoverAllowed(c, view, scroll.Y)
+	glide := hoverGlide(c, view, quietHoverTint(p), 12, listHoverGlideDuration, 0, 0)
+	return view.Rows(func(item ui.ListRow) {
+		c, r := item.Context, item.Index
 		i := order[r]
 		tr := &queue[i]
 		playing := r == at
 		row := ui.ButtonBase(c.Key(i)).Height(58).PaddingX(10).Gap(14).Radius(12).AlignItems(ui.Center).FocusRing(false).Label(tr.Name).
 			ContextMenu(a.queueSongItems(tr, i))
-		switch {
-		case playing:
-			row.Background(p.press)
-		case row.Hovered():
-			row.Background(p.hover)
-		}
+		hovered := allowHover && row.Hovered()
+		glide.background(row, p, playing, hovered)
+		revealed := rowHoverReveal(c, row, hovered)
 		if !tr.Playable() {
 			row.Opacity(0.4)
 		}
 		row.Children(func() {
-			a.cover(c, tr.Album.PicURL, 96, 42, 7)
+			coverSlot := ui.Box(c).Size(42, 42).Shrink(0)
+			overlayAlpha := coverSlot.AnimateTo("play-overlay", b2f(revealed && tr.Playable()), ui.Animation{Duration: rowHoverFadeDuration})
+			coverSlot.Children(func() {
+				a.cover(c, tr.Album.PicURL, 96, 42, 7)
+				if overlayAlpha > 0.01 {
+					ui.Box(c).Absolute().Fill().Radius(7).Center().Background(radixBlack(5)).Opacity(overlayAlpha).PassThrough().Children(func() {
+						icon := iconPlay
+						if playing && pl.Playing() {
+							icon = iconPause
+						}
+						ui.Icon(c, icon).Size(14, 14).TextColor(white)
+					})
+				}
+			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, tr.Name).FontSize(14).FontWeight(600).SingleLine()
+				title := p.text
+				if playing {
+					title = radixGreen(p.dark, 11)
+				}
+				ui.Text(c, tr.Name).FontSize(14).FontWeight(600).TextColor(title).SingleLine()
 				a.artistLinks(c, tr, p.muted, p.text).FontSize(12.5).SingleLine()
 			})
 			ui.Text(c, clock(tr.Length())).FontSize(12).FontFeatures("tnum").TextColor(p.faint)
@@ -937,5 +951,5 @@ func (a *app) queueTracks(c *ui.Context, list *ui.ListState, lastAt *int, p pale
 				pl.Jump(i)
 			}
 		}
-	}).Grow(1).MinHeight(0).TextColor(p.text).Gap(2)
+	})
 }

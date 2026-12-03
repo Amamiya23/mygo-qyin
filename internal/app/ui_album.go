@@ -90,8 +90,21 @@ func (a *app) albumHeader(c *ui.Context, al *qqmusic.AlbumProfile) {
 // albumGrid shows albums as cards, each opening its page.
 func (a *app) albumGrid(c *ui.Context, albums []qqmusic.AlbumProfile) {
 	ui.Grid(c).Columns(a.columns(c, 156)).GapX(20).GapY(28).Children(func() {
+		var seen map[int64]struct{}
 		for i := range albums {
-			a.albumCard(c.Key(albums[i].ID), &albums[i])
+			id := albums[i].ID
+			if id > 0 {
+				if seen == nil {
+					seen = make(map[int64]struct{}, len(albums))
+				}
+				if _, dup := seen[id]; dup {
+					continue
+				}
+				seen[id] = struct{}{}
+				a.albumCard(c.Key(id), &albums[i])
+			} else {
+				a.albumCard(c.Key(i), &albums[i])
+			}
 		}
 	})
 }

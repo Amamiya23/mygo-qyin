@@ -1,6 +1,8 @@
 package app
 
 import (
+	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -14,6 +16,37 @@ import (
 	"lilt/internal/player"
 	"lilt/internal/qqmusic"
 )
+
+// Scroll hover wakes once under a stationary pointer and stays idle after it settles or when scrolling off-pointer.
+func TestQuietHoverFrameBudget(t *testing.T) {
+	var state ui.ScrollState
+	builds := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		builds++
+		ui.Column(c).Fill().Children(func() {
+			scroll := ui.Scroll(c).Size(200, 150).TrackScroll(&state)
+			scrollHoverAllowed(c, scroll, state.Y)
+			scroll.Children(func() { ui.Box(c).Height(500) })
+		})
+	}, 300, 240)
+
+	tt.Move(40, 40)
+	tt.Scroll(40, 40, 0, 80)
+	scrolled := builds
+	tt.Advance(2 * scrollHoverQuiet)
+	if builds != scrolled+1 || tt.FramePending() {
+		t.Fatalf("hover quiet period caused %d builds, pending=%v", builds-scrolled, tt.FramePending())
+	}
+
+	tt.Move(240, 200)
+	state.Y = 100
+	tt.Frame()
+	offPointer := builds
+	tt.Advance(2 * scrollHoverQuiet)
+	if builds != offPointer || tt.FramePending() {
+		t.Fatal("scrolling off-pointer scheduled another frame")
+	}
+}
 
 // The turning daily record used to stay cached because only its backdrop requested frames.
 func TestDailyRecordFrameBudget(t *testing.T) {
@@ -33,6 +66,98 @@ func TestDailyRecordFrameBudget(t *testing.T) {
 	tt.Advance(time.Second)
 	if tt.FramePending() {
 		t.Fatal("stopped record keeps requesting animation frames")
+	}
+}
+
+// The daily card settles to zero idle frames in both light and dark modes.
+func TestDailyCardFrameBudget(t *testing.T) {
+	dir := os.Getenv("NM_FRAMES")
+	makeGradientImg := func(c1, c2 color.RGBA) *image.RGBA {
+		img := image.NewRGBA(image.Rect(0, 0, backdropBlurSize, backdropBlurSize))
+		for y := range backdropBlurSize {
+			for x := range backdropBlurSize {
+				fx := float64(x) / float64(backdropBlurSize-1)
+				fy := float64(y) / float64(backdropBlurSize-1)
+				k := 0.5*fx + 0.5*fy
+				img.SetRGBA(x, y, color.RGBA{
+					R: uint8(float64(c1.R)*(1-k) + float64(c2.R)*k),
+					G: uint8(float64(c1.G)*(1-k) + float64(c2.G)*k),
+					B: uint8(float64(c1.B)*(1-k) + float64(c2.B)*k),
+					A: 255,
+				})
+			}
+		}
+		return img
+	}
+	tracks := []qqmusic.Track{
+		{ID: 101, Name: "晴天", Artists: []qqmusic.Artist{{Name: "周杰伦"}}, Album: qqmusic.Album{Name: "叶惠美", PicURL: "https://y.gtimg.cn/music/photo_new/T002R500x500M000daily0.jpg"}},
+		{ID: 102, Name: "春日影", Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}}, Album: qqmusic.Album{Name: "迷星叫", PicURL: "https://y.gtimg.cn/music/photo_new/T002R500x500M000daily1.jpg"}},
+		{ID: 103, Name: "夏夜", Artists: []qqmusic.Artist{{Name: "落日飞车"}}, Album: qqmusic.Album{Name: "JINJI KIKKO", PicURL: "https://y.gtimg.cn/music/photo_new/T002R500x500M000daily2.jpg"}},
+	}
+	for _, dark := range []bool{false, true} {
+		mode := "light"
+		if dark {
+			mode = "dark"
+		}
+		t.Run(mode, func(t *testing.T) {
+			a := newTestApp()
+			a.settings = defaultSettings()
+			a.profile = &qqmusic.Profile{UserID: 1, Nickname: "听众"}
+			a.daily = tracks
+			a.featured = []qqmusic.Playlist{{ID: 1, Name: "精选歌单"}}
+			a.charts = []qqmusic.Playlist{{ID: 2, Name: "飙升榜"}}
+
+			now := time.Unix(1700000000, 0)
+			a.art.now = func() time.Time { return now }
+			cover0 := makeGradientImg(color.RGBA{36, 118, 168, 255}, color.RGBA{222, 110, 86, 255})
+			cover1 := makeGradientImg(color.RGBA{196, 82, 134, 255}, color.RGBA{92, 64, 158, 255})
+			cover2 := makeGradientImg(color.RGBA{228, 168, 72, 255}, color.RGBA{56, 138, 108, 255})
+			a.art.add(qqmusic.Sized(tracks[0].Album.PicURL, 600), &artwork{
+				bmp:      ui.NewBitmap(cover0),
+				backdrop: ui.NewBitmap(cover0),
+				tint:     ui.RGB(44, 132, 186),
+				ready:    artBackdrop,
+			})
+			a.art.add(qqmusic.Sized(tracks[0].Album.PicURL, 400), &artwork{bmp: ui.NewBitmap(cover0)})
+			a.art.add(qqmusic.Sized(tracks[0].Album.PicURL, 120), &artwork{bmp: ui.NewBitmap(cover0)})
+			a.art.add(qqmusic.Sized(tracks[1].Album.PicURL, 240), &artwork{
+				bmp:   ui.NewBitmap(cover1),
+				tint:  ui.RGB(196, 82, 134),
+				ready: artTint,
+			})
+			a.art.add(qqmusic.Sized(tracks[2].Album.PicURL, 240), &artwork{
+				bmp:   ui.NewBitmap(cover2),
+				tint:  ui.RGB(228, 168, 72),
+				ready: artTint,
+			})
+
+			tt := ui.NewTester(a.view, 1380, 800)
+			tt.SetDark(dark)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			tt.Advance(time.Second)
+			if tt.FramePending() {
+				t.Fatalf("daily card (%s) keeps requesting frames while idle", mode)
+			}
+			if dir != "" {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				f, err := os.Create(filepath.Join(dir, "daily-"+mode+".png"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = png.Encode(f, tt.Image())
+				closeErr := f.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if closeErr != nil {
+					t.Fatal(closeErr)
+				}
+			}
+		})
 	}
 }
 
@@ -323,6 +448,37 @@ func TestBackdropFadeEnds(t *testing.T) {
 	tt.Frame()
 	if a.backdropCache.before != nil {
 		t.Error("the last song's backdrop still fades after the fade")
+	}
+}
+
+// Flow requests frames through the pause glide and stops on rest or when motion is disabled.
+func TestBackdropFlowFrameBudget(t *testing.T) {
+	var bd backdropCache
+	now := time.Unix(10, 0)
+	if bd.stepFlow(now, false, true) {
+		t.Fatal("paused flow requested a frame")
+	}
+	now = now.Add(backdropFrame)
+	if !bd.stepFlow(now, true, true) || bd.speed <= 0 || bd.speed >= 1 {
+		t.Fatalf("playing flow did not ease in, speed = %g", bd.speed)
+	}
+	now = now.Add(backdropFrame)
+	if !bd.stepFlow(now, false, true) {
+		t.Fatal("flow stopped without gliding")
+	}
+	for range 120 {
+		now = now.Add(backdropFrame)
+		bd.stepFlow(now, false, true)
+	}
+	drift := bd.drift
+	if bd.stepFlow(now.Add(backdropFrame), false, true) || bd.speed != 0 || bd.drift != drift {
+		t.Fatal("flow kept moving after the pause glide")
+	}
+	now = now.Add(2 * backdropFrame)
+	bd.stepFlow(now, true, true)
+	drift = bd.drift
+	if bd.stepFlow(now.Add(backdropFrame), true, false) || bd.speed != 0 || bd.drift != drift {
+		t.Fatal("flow kept moving with motion disabled")
 	}
 }
 

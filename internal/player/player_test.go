@@ -272,10 +272,13 @@ func TestRadioRefills(t *testing.T) {
 	asked := 0
 	p.AttachRadio("fm:DEFAULT", func(got func([]qqmusic.Track)) {
 		asked++
-		got([]qqmusic.Track{{ID: 2}, {ID: 3}})
+		got([]qqmusic.Track{{ID: 2}, {ID: 4, Name: "first"}, {ID: 4, Name: "duplicate"}, {ID: 3}})
 	})
-	if asked != 1 || len(p.Queue()) != 3 || p.Queue()[2].ID != 3 {
+	if q := p.Queue(); asked != 1 || len(q) != 4 || q[2].ID != 4 || q[2].Name != "first" || q[3].ID != 3 {
 		t.Fatalf("asked %d, queue %v", asked, p.Queue())
+	}
+	if order, _ := p.PlayOrder(); !slices.Equal(order, []int{0, 1, 2, 3}) {
+		t.Fatalf("radio play order = %v", order)
 	}
 	if p.Radio() != "fm:DEFAULT" {
 		t.Errorf("radio %q", p.Radio())
@@ -778,6 +781,9 @@ func TestLoadSkippingPausedAndErrorClassification(t *testing.T) {
 		p.Quality = func() string { return "standard" }
 		p.Changed = func() { synced++ }
 		p.PlayQueue(tracks, 0)
+		if synced == 0 || !p.Loading() || !p.Playing() {
+			t.Fatal("playback intent was not published before the stream loaded")
+		}
 		drain(t, ch, func() bool { return !p.Loading() && synced > 0 })
 		if calls != 1 {
 			t.Fatalf("PlayQueue with ErrLoginRequired called songURL %d times, want 1", calls)

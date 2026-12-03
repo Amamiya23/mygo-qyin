@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -613,16 +614,8 @@ func TestPurchasedDiskCacheOfflineAndRefresh(t *testing.T) {
 		return d != nil && d.page.loaded && !d.page.loading
 	})
 
-	// Wait briefly for async disk writes to finish.
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		s, _, _, okS := cache.LookupPurchasedSongs(77)
-		al, _, _, okA := cache.LookupPurchasedAlbums(77)
-		if okS && len(s) == 2 && okA && len(al) == 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	a1.purchasedWrites[purchasedSongs].wait()
+	a1.purchasedWrites[purchasedAlbums].wait()
 
 	// Fresh app in offline mode loads both tabs from disk without network calls.
 	offline = true
@@ -685,8 +678,143 @@ func TestPurchasedDiskCacheOfflineAndRefresh(t *testing.T) {
 		d := a3.purchased[purchasedSongs]
 		return d != nil && !d.refreshing && !d.stale && len(d.songs) > 0 && d.songs[0].Name == "已购一"
 	})
+	a3.purchasedWrites[purchasedSongs].wait()
 }
 
 func jsonMarshalExpiredPurchasedSongs(songs []qqmusic.Track, more bool, at time.Time) ([]byte, error) {
 	return json.Marshal(player.CachedPurchasedSongs{Songs: songs, More: more, CachedAt: at})
+}
+
+// Duplicate album orders from QQ Music's purchased list are deduplicated across
+// pages and cached snapshots so each album appears once and stays clickable.
+func TestPurchasedAlbumsDeduplicateAndOpen(t *testing.T) {
+	origAlbums := readPurchasedAlbums
+	t.Cleanup(func() { readPurchasedAlbums = origAlbums })
+
+	var offsets []int
+	readPurchasedAlbums = func(limit, offset int) ([]qqmusic.AlbumProfile, bool, error) {
+		offsets = append(offsets, offset)
+		if offset == 0 {
+			return []qqmusic.AlbumProfile{
+				{Album: qqmusic.Album{ID: 301, MID: "m301", Name: "folklore (deluxe version)"}},
+				{Album: qqmusic.Album{ID: 302, MID: "m302", Name: "evermore (deluxe version)"}},
+				{Album: qqmusic.Album{ID: 301, MID: "m301", Name: "folklore (deluxe version)"}},
+			}, true, nil
+		}
+		return []qqmusic.AlbumProfile{
+			{Album: qqmusic.Album{ID: 302, MID: "m302", Name: "evermore (deluxe version)"}},
+			{Album: qqmusic.Album{ID: 303, MID: "m303", Name: "Lover"}},
+		}, false, nil
+	}
+
+	posted := make(chan func(), 16)
+	a := newTestApp()
+	a.postFn = func(fn func()) { posted <- fn }
+	a.profile = &qqmusic.Profile{UserID: 88}
+
+	a.loadPurchased(purchasedAlbums, false)
+	pumpPosted(t, posted, func() bool {
+		d := a.purchased[purchasedAlbums]
+		return d != nil && d.page.loaded && !d.page.loading
+	})
+	d := a.purchased[purchasedAlbums]
+	if len(d.albums) != 2 {
+		t.Fatalf("first page was not deduplicated: got %d albums (%+v)", len(d.albums), d.albums)
+	}
+
+	a.morePurchased(purchasedAlbums, d)
+	pumpPosted(t, posted, func() bool {
+		return !d.page.loading && !d.page.more
+	})
+	if len(offsets) != 2 || offsets[0] != 0 || offsets[1] != 3 {
+		t.Fatalf("pagination offsets %v, want [0 3] based on raw server count", offsets)
+	}
+	if len(d.albums) != 3 {
+		t.Fatalf("cross-page duplicates were not removed: got %d albums (%+v)", len(d.albums), d.albums)
+	}
+
+	// Render the purchased albums grid and verify the previously duplicated album opens on click.
+	a.route = route{page: pagePurchased, tab: purchasedAlbums}
+	tt := ui.NewTester(a.view, 1180, 720)
+	if err := tt.Click("folklore (deluxe version)"); err != nil {
+		t.Fatal(err)
+	}
+	if a.route != (route{page: pageAlbum, id: 301}) {
+		t.Fatalf("clicking deduplicated album opened %+v, want album 301", a.route)
+	}
+
+	// Existing disk caches containing duplicates are deduplicated on load too.
+	cache := player.NewCache(t.TempDir(), 4<<20)
+	cache.KeepPurchasedAlbums(88, []qqmusic.AlbumProfile{
+		{Album: qqmusic.Album{ID: 301, MID: "m301", Name: "folklore (deluxe version)"}},
+		{Album: qqmusic.Album{ID: 301, MID: "m301", Name: "folklore (deluxe version)"}},
+	}, false)
+	a2 := newTestApp()
+	a2.pl.Cache = cache
+	a2.postFn = func(fn func()) { posted <- fn }
+	a2.profile = &qqmusic.Profile{UserID: 88}
+	a2.loadPurchased(purchasedAlbums, false)
+	pumpPosted(t, posted, func() bool {
+		d := a2.purchased[purchasedAlbums]
+		return d != nil && d.page.loaded && !d.page.loading
+	})
+	if got := len(a2.purchased[purchasedAlbums].albums); got != 1 {
+		t.Fatalf("cached duplicates were not deduplicated: got %d", got)
+	}
+}
+
+// Earlier purchased-page cache writes must not overwrite a newer paginated snapshot on disk.
+func TestPurchasedDiskCacheWriteOrder(t *testing.T) {
+	origSongs, origWrite := readPurchasedSongs, writePurchasedCache
+	t.Cleanup(func() { readPurchasedSongs, writePurchasedCache = origSongs, origWrite })
+
+	readPurchasedSongs = func(limit, offset int) ([]qqmusic.Track, bool, error) {
+		if offset == 0 {
+			return []qqmusic.Track{{ID: 101, MID: "s101", Name: "已购一"}}, true, nil
+		}
+		return []qqmusic.Track{{ID: 102, MID: "s102", Name: "已购二"}}, false, nil
+	}
+
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var once sync.Once
+	writePurchasedCache = func(job purchasedCacheWrite) {
+		first := false
+		once.Do(func() {
+			first = true
+			close(firstStarted)
+		})
+		if first {
+			<-releaseFirst
+		}
+		defaultWritePurchasedCache(job)
+	}
+
+	cache := player.NewCache(t.TempDir(), 4<<20)
+	posted := make(chan func(), 32)
+	a := newTestApp()
+	a.pl.Cache = cache
+	a.postFn = func(fn func()) { posted <- fn }
+	a.profile = &qqmusic.Profile{UserID: 77}
+
+	a.loadPurchased(purchasedSongs, false)
+	pumpPosted(t, posted, func() bool {
+		d := a.purchased[purchasedSongs]
+		return d != nil && d.page.loaded && !d.page.loading
+	})
+	<-firstStarted
+
+	a.morePurchased(purchasedSongs, a.purchased[purchasedSongs])
+	pumpPosted(t, posted, func() bool {
+		d := a.purchased[purchasedSongs]
+		return d != nil && !d.page.loading && len(d.songs) == 2
+	})
+
+	close(releaseFirst)
+	a.purchasedWrites[purchasedSongs].wait()
+
+	songs, more, _, ok := cache.LookupPurchasedSongs(77)
+	if !ok || more || len(songs) != 2 || songs[0].ID != 101 || songs[1].ID != 102 {
+		t.Fatalf("purchased songs cache mismatch: ok=%v more=%v songs=%+v", ok, more, songs)
+	}
 }

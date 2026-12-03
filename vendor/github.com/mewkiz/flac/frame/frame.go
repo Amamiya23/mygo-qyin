@@ -102,6 +102,14 @@ func Parse(r io.Reader) (frame *Frame, err error) {
 //
 // ref: https://www.xiph.org/flac/format.html#interchannel
 func (frame *Frame) Parse() error {
+	return frame.ParseWithSampleBuffers(nil)
+}
+
+// ParseWithSampleBuffers decodes like Parse, reusing the caller's sample buffer
+// for each channel where available. It stores the resulting slices back in
+// buffers. Use separate storage for each channel, and finish reading a frame
+// before passing the same buffers to the next one.
+func (frame *Frame) ParseWithSampleBuffers(buffers [][]int32) error {
 	// Parse subframes.
 	frame.Subframes = make([]*Subframe, frame.Channels.Count())
 	var err error
@@ -123,9 +131,16 @@ func (frame *Frame) Parse() error {
 		}
 
 		// Parse subframe.
-		frame.Subframes[channel], err = frame.parseSubframe(frame.br, bps)
+		var samples []int32
+		if channel < len(buffers) {
+			samples = buffers[channel]
+		}
+		frame.Subframes[channel], err = frame.parseSubframe(frame.br, bps, samples)
 		if err != nil {
 			return err
+		}
+		if channel < len(buffers) {
+			buffers[channel] = frame.Subframes[channel].Samples
 		}
 	}
 

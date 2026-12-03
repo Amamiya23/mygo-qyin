@@ -70,6 +70,7 @@ type app struct {
 	notch         *notch
 	desktopLyrics *desktopLyrics
 	taskbarLyrics *taskbarLyrics
+	thumbnailBar  thumbnailBar
 	tray          *mygo.Tray // the icon in the menu bar or notification area, while it shows
 	art           *artCache
 	pl            *player.Player
@@ -101,9 +102,10 @@ type app struct {
 	likedPrograms, askedPrograms map[int64]bool
 	programLikeGen               map[int64]int
 
-	daily       []qqmusic.Track
-	dailySpin   spinState // the record on the daily card
-	dailyBars   barState  // the bars on its play button
+	daily         []qqmusic.Track
+	dailySpin     spinState          // the record on the daily card
+	dailyBars     barState           // the bars on its play button
+	dailyBackdrop dailyBackdropCache // cached shader backdrop for the home daily card
 	featured    []qqmusic.Playlist
 	charts      []qqmusic.Playlist
 	homeErr     string
@@ -133,6 +135,7 @@ type app struct {
 	purchased       [2]*purchasedData
 	purchasedScroll [2]listScrollState
 	purchasedEpoch  int
+	purchasedWrites [2]purchasedCacheWriter
 	// Each page keeps its place when navigating or while Now Playing covers it.
 	pageStates map[route]*pageScrollState
 	navScroll  ui.ScrollState
@@ -211,7 +214,7 @@ type app struct {
 	cacheDirError                 string // a directory selection that could not be applied
 	cacheMoving                   bool   // startup migration finishes before playback is restored
 	cacheMoveDone, cacheMoveTotal int64
-	updates                       bool // the update plugin is used (useUpdater)
+	update                        appUpdate
 
 	restored      bool // playback picked up where it was left
 	sessionWrites sessionWriter
@@ -281,6 +284,7 @@ func (a *app) resumeMainWindow() {
 
 // playerChanged keeps every window in sync, including seeks while paused.
 func (a *app) playerChanged() {
+	a.syncThumbnailBar()
 	if a.desktopLyrics != nil {
 		a.desktopLyrics.revision++
 	}
@@ -336,9 +340,9 @@ func Run() error {
 		queueAt:    -1,
 		cacheUsed:  -1,
 	}
-	a.useUpdater()
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
+		a.startUpdateChecks()
 		a.settings.applyAppearance()
 		a.npPane = a.lyricsPaneChosen()
 		// Before the window: on Windows it lays out its content as it is
@@ -378,6 +382,12 @@ func Run() error {
 			BackgroundColor:      "light-dark(#fbfdfc, #101211)",
 			Content:              ui.View(a.view),
 		})
+		if runtime.GOOS == "windows" {
+			a.thumbnailBar.set = a.win.SetThumbBar
+			a.thumbnailBar.dark = taskbarUsesDarkTheme
+			a.thumbnailBar.offTheme = mygo.Theme.OnUpdated(a.syncThumbnailBar)
+			a.syncThumbnailBar()
+		}
 		if solidSidebar {
 			a.win.SetVibrancy(mygo.VibrancyNone)
 			a.win.OnReadyToShow(a.win.Show)
@@ -421,6 +431,10 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		if a.thumbnailBar.offTheme != nil {
+			a.thumbnailBar.offTheme()
+			a.thumbnailBar.offTheme = nil
+		}
 		if a.desktopLyrics != nil {
 			a.desktopLyrics.destroy()
 		}

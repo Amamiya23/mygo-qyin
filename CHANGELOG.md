@@ -1,5 +1,41 @@
 # 更新日志
 
+## 0.6.0
+
+- Windows 新增任务栏缩略图播放控制栏
+- 重绘播放页面背景为磨砂玻璃质感，以解决 8 bit 屏幕色彩断层问题
+- 新增静默侧边栏更新入口
+- 优化视觉与列表交互体验
+- 修复桌面歌词在拖拽移动或调整大小后位置与尺寸未持久保存的问题
+- 升级 MyGo 至 v0.11.0，切换至上游 Windows D3D11 设备共享实现
+
+### 下载指南
+
+| 处理器架构 | Windows | macOS | Linux |
+| :--- | :--- | :--- | :--- |
+| amd64 | [安装包 .exe](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt-setup-0.6.0-amd64.exe) | [安装包 .dmg](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt-0.6.0-amd64.dmg) | [.deb](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt_0.6.0_amd64.deb) · [.tar.gz](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt-0.6.0-linux-amd64.tar.gz) |
+| arm64 | [安装包 .exe](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt-setup-0.6.0-arm64.exe) | [安装包 .dmg](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt-0.6.0-arm64.dmg) | [.deb](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt_0.6.0_arm64.deb) · [.tar.gz](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.6.0/lilt-0.6.0-linux-arm64.tar.gz) |
+
+> Linux：Ubuntu / Debian 等支持 deb 的发行版选 `.deb`，其他发行版选 `.tar.gz`。
+
+## 0.5.2
+
+- 优化提示气泡位置与样式：常规页、律动页与选歌页均避开底部播放栏与进度条，并采用贴合浅色、暗色及播放页深色背景的磨砂单行胶囊外观
+- 提升播放与音频稳定性：切歌时及时取消在途音频解析与下载，修复暂停/拖动进度条恢复竞态、FLAC 末尾定位异常以及 Hi-Res 音频回退与错误提示问题
+- 性能优化与依赖升级：Windows 合成器与 UI 渲染器共享硬件 D3D11 设备，FLAC 解码复用样本缓冲并精简会话与媒体索引内存占用，升级 MyGo 至 v0.10.0
+- 交互与可靠性加固：修复已购音乐重复订单导致专辑重复显示且无法点击的问题，稳定歌曲右键菜单宽度，任务栏控制按钮仅在文字溢出时显示提示，加固任务栏 UIA 边界、无歌词曲目热评间隔计算、会话加锁及设置文件原子写入
+
+> 感谢 [@CWalkene](https://github.com/CWalkene)、[@FQDianYan](https://github.com/FQDianYan) 对本版本的贡献（PR #54、#55）。
+
+### 下载指南
+
+| 处理器架构 | Windows | macOS | Linux |
+| :--- | :--- | :--- | :--- |
+| amd64 | [安装包 .exe](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.5.2/lilt-setup-0.5.2-amd64.exe) | [安装包 .dmg](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.5.2/lilt-0.5.2-amd64.dmg) | [.deb](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.5.2/lilt_0.5.2_amd64.deb) · [.tar.gz](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.5.2/lilt-0.5.2-linux-amd64.tar.gz) |
+| arm64 | [安装包 .exe](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.5.2/lilt-setup-0.5.2-arm64.exe) | [安装包 .dmg](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.5.2/lilt-0.5.2-arm64.dmg) | [.deb](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.5.2/lilt_0.5.2_arm64.deb) · [.tar.gz](https://github.com/Amamiya23/mygo-qyin/releases/download/v0.5.2/lilt-0.5.2-linux-arm64.tar.gz) |
+
+> Linux：Ubuntu / Debian 等支持 deb 的发行版选 `.deb`，其他发行版选 `.tar.gz`。
+
 ## 0.5.1
 
 - 桌面端专辑页面新增发行信息展示，较短发行信息直接内联显示在元数据栏，完整信息支持按需浮层查看

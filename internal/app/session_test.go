@@ -53,6 +53,39 @@ func TestSessionWriterRetriesFailedSave(t *testing.T) {
 	}
 }
 
+// A repeated snapshot keeps the existing file, while advancing playback writes the new position.
+func TestSessionWriterSkipsIdenticalSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.json")
+	var w sessionWriter
+	s := player.Session{Queue: []qqmusic.Track{{ID: 7, Name: "Song"}}, Order: []int{0}}
+	<-w.submit(path, s)
+	stamp := time.Unix(1_000_000_000, 0)
+	if err := os.Chtimes(path, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	<-w.submit(path, s)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(stamp) {
+		t.Fatal("identical playback state rewrote the session file")
+	}
+	s.Position = 12_000
+	<-w.submit(path, s)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got player.Session
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Position != s.Position || len(got.Queue) != 1 || got.Queue[0].ID != 7 {
+		t.Fatalf("saved session = %+v", got)
+	}
+}
+
 // The session is kept a while after playback changes and every while as
 // it plays, and paused nothing more is due. It was kept by a ticker that
 // woke the app, and redrew its window, every half minute even at rest.

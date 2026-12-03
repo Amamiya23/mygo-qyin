@@ -86,7 +86,19 @@ func (a *app) syncDesktopLyrics() {
 	styleDesktopLyricsWindow(w)
 	watchDesktopLyricsWorkArea(d)
 	d.desiredHeight = 0
-	d.width = float64(w.Bounds().Width)
+	lastBounds := w.Bounds()
+	d.width = float64(lastBounds.Width)
+	savePlacement := func() {
+		bounds := w.Bounds()
+		// Fitting the lyrics changes height around the same bottom edge.
+		if bounds.X != lastBounds.X || bounds.Width != lastBounds.Width ||
+			bounds.Y+bounds.Height != lastBounds.Y+lastBounds.Height {
+			w.SaveStateOnSettle()
+		}
+		lastBounds = bounds
+	}
+	w.OnMove(savePlacement)
+	w.OnResize(savePlacement)
 	setDesktopLyricsIgnoreMouse(w, a.settings.DesktopLyricsLocked)
 	w.OnReadyToShow(func() {
 		if d.win == w && a.settings.DesktopLyrics && !a.quitting {

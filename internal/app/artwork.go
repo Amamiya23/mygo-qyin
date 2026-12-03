@@ -463,26 +463,26 @@ func hsv(r, g, b float64) (h, s, v float64) {
 	return h, s, v
 }
 
-// blurImage returns img shrunk and blurred, more saturated, to fill a
-// backdrop behind what plays, scaled up as smooth as it is.
+const backdropBlurSize = 96
+
+// blurImage softens cover details for the Now Playing backdrop.
 func blurImage(img image.Image) *image.RGBA {
-	const n = 48
+	const n = backdropBlurSize
 	small := shrink(img, n)
 	px := make([][3]float64, n*n)
 	for i := range px {
 		r, g, b := float64(small.Pix[4*i]), float64(small.Pix[4*i+1]), float64(small.Pix[4*i+2])
-		// More saturated, as light through colored glass.
 		l := 0.3*r + 0.59*g + 0.11*b
-		px[i] = [3]float64{l + (r-l)*1.5, l + (g-l)*1.5, l + (b-l)*1.5}
+		px[i] = [3]float64{l + (r-l)*1.25, l + (g-l)*1.25, l + (b-l)*1.25}
 	}
 	tmp := make([][3]float64, n*n)
 	for range 3 {
-		boxBlur(px, tmp, n, 5)
+		boxBlur(px, tmp, n, 7)
 	}
 	out := image.NewRGBA(image.Rect(0, 0, n, n))
 	for i, p := range px {
 		for c := range 3 {
-			out.Pix[4*i+c] = uint8(math.Max(0, math.Min(255, p[c])))
+			out.Pix[4*i+c] = uint8(math.Max(0, math.Min(255, math.Round(p[c]))))
 		}
 		out.Pix[4*i+3] = 255
 	}

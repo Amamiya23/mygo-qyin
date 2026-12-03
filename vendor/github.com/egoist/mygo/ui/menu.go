@@ -306,6 +306,8 @@ func (m *Menu) MaxWidth(w float32) *Menu {
 }
 
 // Disabled shows the item grayed out when d is true: it cannot be chosen.
+// A menu drawn in the window (PopoverMenu, PopoverMenuButton) still shows
+// its Tooltip, which can say why.
 func (it *MenuItem) Disabled(d bool) *MenuItem {
 	it.disabled = d
 	if it.p != nil {
@@ -943,7 +945,7 @@ func (rt *engine) editCommands(s *state) []editItem {
 	switch {
 	case s.editor != nil && s.editor.readOnly:
 		commands = []command{copyText, separator, selectAll}
-	case runtime.GOOS == "darwin":
+	case platform.MacKeys:
 		commands = []command{cut, copyText, paste, separator, selectAll}
 	case runtime.GOOS == "windows":
 		commands = []command{undo, separator, cut, copyText, paste, del, separator, selectAll}
@@ -986,9 +988,9 @@ func (rt *engine) editCommandOn(s *state, name string) bool {
 	}
 	switch name {
 	case "undo":
-		return len(ed.undo) > 0
+		return ed.canTakeBack(false)
 	case "redo":
-		return len(ed.redo) > 0
+		return ed.canTakeBack(true)
 	case "cut", "copy":
 		return selected
 	case "paste", "pasteAndMatchStyle":
@@ -1033,6 +1035,13 @@ func accelerator(mods Modifiers, key Key) string {
 	}
 	b.WriteString(name)
 	return b.String()
+}
+
+// ShortcutText writes a key with its modifiers as a menu draws it: "⌘K" on
+// a Mac and "Ctrl+K" elsewhere. It is empty for a key of none, so a caller
+// can draw it as a row's shortcut without asking whether there is one.
+func ShortcutText(mods Modifiers, key Key) string {
+	return shortcutText(accelerator(mods, key))
 }
 
 func keyName(k Key) string {

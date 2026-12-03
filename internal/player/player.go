@@ -363,13 +363,25 @@ func (p *Player) awaitFeed() {
 
 // appendTracks adds tracks to the end of the queue, but those in it.
 func (p *Player) appendTracks(tracks []qqmusic.Track) {
-	in := make(map[int64]bool, len(p.queue))
-	for _, t := range p.queue {
-		in[t.ID] = true
+	if len(tracks) == 0 {
+		return
+	}
+	pending := make(map[int64]bool, len(tracks))
+	for _, t := range tracks {
+		pending[t.ID] = true
+	}
+	for i := range p.queue {
+		id := p.queue[i].ID
+		if pending[id] {
+			delete(pending, id)
+			if len(pending) == 0 {
+				return
+			}
+		}
 	}
 	for _, t := range tracks {
-		if !in[t.ID] {
-			in[t.ID] = true
+		if pending[t.ID] {
+			delete(pending, t.ID)
 			p.order = append(p.order, len(p.queue))
 			p.queue = append(p.queue, t)
 		}
@@ -769,6 +781,10 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 	p.instrumental = false
 	p.pending = from
 	p.announce(&t, nil)
+	// Surface the playback intent while the stream is still loading.
+	if p.Changed != nil {
+		p.Changed()
+	}
 	p.refill()
 
 	cache := p.Cache

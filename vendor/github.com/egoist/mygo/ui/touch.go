@@ -1,12 +1,14 @@
 package ui
 
 import (
-	"github.com/egoist/mygo/internal/scene"
 	"math"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/internal/platform"
+	"github.com/egoist/mygo/internal/scene"
 )
 
 // A finger on a touch screen presses what it touches, as a mouse does,
@@ -22,14 +24,28 @@ import (
 // Desktops send no touches: what handles them is reached only where the
 // platform has touch screens (touch_mobile.go), or a Tester touches, for
 // apps of desktops not to link it.
+type touchFunctions struct {
+	input func(rt *engine, ev platform.SurfaceEvent, x, y float32) bool
+	frame func(rt *engine, now time.Time)
+	paint func(rt *engine, p *Painter)
+	// system hears what phones' systems tell, and bars how much a scroll
+	// indicator shows.
+	system func(rt *engine, ev platform.SurfaceEvent)
+	bars   func(s *state, rt *engine) float32
+	// contentStretch transforms what a scroll container holds, on Android.
+	contentStretch func(world scene.Affine, e *node) scene.Affine
+	// insetRoot keeps the content out from under what covers the
+	// window's edges, which only phones' do.
+	insetRoot     func(rt *engine, root *node)
+	extendScrolls func(rt *engine, root *node, h float32)
+}
+
 var (
-	touchInput func(rt *engine, ev platform.SurfaceEvent, x, y float32) bool
-	touchFrame func(rt *engine, now time.Time)
-	touchPaint func(rt *engine, p *Painter)
-	// touchSystem hears what phones' systems tell, and touchBars how much
-	// a scroll indicator shows.
-	touchSystem func(rt *engine, ev platform.SurfaceEvent)
-	touchBars   func(s *state, rt *engine) float32
+	// touchFuncs is set once, by enableTouch, and read by every frame: it
+	// is atomic since Testers on other goroutines link it and run frames
+	// at once.
+	touchOnce  sync.Once
+	touchFuncs atomic.Pointer[touchFunctions]
 	// refreshPainter draws a pull to refresh, which PullToRefresh sets.
 	refreshPainter func(p *Painter, e *node)
 	// devAttach starts keeping a window's state under mygo dev (devstate.go),
@@ -39,24 +55,19 @@ var (
 	restoreLocal   func(s *state, key, v any)
 	noteRouter     func(r *Router, e *node)
 	routerBuilt    func(r *Router, e *node)
-	// contentStretch transforms what a scroll container holds, on Android.
-	contentStretch func(world scene.Affine, e *node) scene.Affine
-	// insetRoot keeps the content out from under what covers the
-	// window's edges, which only phones' do.
-	insetRoot     func(rt *engine, root *node)
-	extendScrolls func(rt *engine, root *node, h float32)
 )
 
-// enableTouch has the engines handle touches.
+// enableTouch links the engines' touch handling once. The atomic pointer
+// publishes the complete set of links to frames on other Tester goroutines.
 func enableTouch() {
-	touchInput = (*engine).touchEvent
-	touchFrame = (*engine).touchStep
-	touchPaint = (*engine).touchOver
-	touchSystem = (*engine).systemEvent
-	touchBars = (*state).touchIndicator
-	contentStretch = stretchPainter
-	insetRoot = (*engine).padInsets
-	extendScrolls = (*engine).extendUnderBottom
+	touchOnce.Do(func() {
+		touchFuncs.Store(&touchFunctions{
+			input: (*engine).touchEvent, frame: (*engine).touchStep,
+			paint: (*engine).touchOver, system: (*engine).systemEvent,
+			bars: (*state).touchIndicator, contentStretch: stretchPainter,
+			insetRoot: (*engine).padInsets, extendScrolls: (*engine).extendUnderBottom,
+		})
+	})
 }
 
 // overscroll is how content goes past its ends under a finger.
@@ -131,6 +142,10 @@ type touchPan struct {
 	// swallow drops what the finger does: it went down to stop a fling,
 	// which takes no tap.
 	swallow bool
+	// caught says it went down on a fling, which it stopped: past the
+	// slop it pans as any finger does, as UIKit's scroll views follow
+	// the finger that stops their deceleration.
+	caught bool
 	// waiting is a press held back until pressDelay passed (at), on what
 	// scrolls, with its clicks.
 	waiting bool
@@ -153,6 +168,9 @@ type touchPan struct {
 	// its selection then.
 	textBefore uint64
 	selBefore  platform.TextRange
+	// menuBefore is whether the system's edit menu showed as it went down,
+	// which its landing hid.
+	menuBefore bool
 	// samples are its last positions, for its speed as it lifts.
 	samples [6]touchSample
 	n       int
@@ -181,6 +199,10 @@ func (rt *engine) touchEvent(ev platform.SurfaceEvent, x, y float32) bool {
 		*t = touchPan{down: true, x0: x, y0: y, lx: x, ly: y, at: rt.now(), aimX: t.aimX, aimY: t.aimY}
 		t.sample(rt.now(), x, y)
 		rt.catchBounces()
+		// The edit menu goes as a finger lands anywhere but on it, which
+		// takes its own touches; a hold or a handle let go brings it back.
+		t.menuBefore = rt.touchText.menu
+		rt.hideEditMenu()
 		if h := rt.handleAt(x, y); h != handleNone {
 			rt.touchText.held = h
 			return true
@@ -192,7 +214,7 @@ func (rt *engine) touchEvent(ev platform.SurfaceEvent, x, y float32) bool {
 		if rt.flinging.on {
 			// A finger stops content flinging, and taps nothing.
 			rt.flinging.on = false
-			t.swallow = true
+			t.swallow, t.caught = true, true
 			return true
 		}
 		t.holds = rt.longPressTarget(x, y)
@@ -212,7 +234,10 @@ func (rt *engine) touchEvent(ev platform.SurfaceEvent, x, y float32) bool {
 			return true
 		}
 		if t.swallow {
-			return true
+			if !t.caught || math.Hypot(float64(x-t.x0), float64(y-t.y0)) < touchSlop {
+				return true
+			}
+			t.swallow, t.caught = false, false
 		}
 		if t.dragging {
 			return false
@@ -419,7 +444,7 @@ func (rt *engine) afterTap(was *touchPan) {
 		rt.touchText.id = 0
 		return
 	}
-	rt.textTapped(s, was.textBefore == rt.focused, was.selBefore)
+	rt.textTapped(s, was.textBefore == rt.focused, was.menuBefore, was.selBefore)
 }
 
 // overScroller reports whether a finger at x, y is on what scrolls, whose
@@ -845,8 +870,8 @@ func (rt *engine) flingStep(now time.Time) {
 		return
 	}
 	ms := float32(now.Sub(f.at).Seconds() * 1000)
-	f.at = now
 	if ms <= 0 {
+		f.at = now
 		rt.animating = true
 		return
 	}
@@ -854,6 +879,14 @@ func (rt *engine) flingStep(now time.Time) {
 	k := float32(math.Pow(flingDecay, float64(ms)))
 	scale := (1 - k) / -float32(math.Log(flingDecay)) / 1000
 	dx, dy := f.vx*scale, f.vy*scale
+	if dx == 0 && dy == 0 {
+		// Too soon after the last to move it (k rounds to 1): the time
+		// adds up to the next frame, rather than ending the fling as if
+		// it could go no further.
+		rt.animating = true
+		return
+	}
+	f.at = now
 	f.vx, f.vy = f.vx*k, f.vy*k
 	axes := Orientation(0)
 	if f.vx != 0 {
@@ -964,6 +997,7 @@ func (rt *engine) systemEvent(ev platform.SurfaceEvent) {
 // touchOver draws what fingers have over the frame, and tells the system
 // what the frame takes.
 func (rt *engine) touchOver(p *Painter) {
+	rt.editMenuLeft()
 	rt.paintHandles(p)
 	rt.tellBack()
 }

@@ -141,6 +141,9 @@ type Renderer struct {
 	// the names of those textures.
 	canvases  map[uint64]*canvasTexture
 	canvasTex map[uint32]bool
+	// atlases are the atlases of the frame being drawn, which mask and
+	// color hold: a canvas's scene may draw from its own (scene.Scene.Own).
+	atlases [2]*scene.Atlas
 
 	// The passes computing the backdrops of effects: down and blur are
 	// their programs, with their uniforms' locations, drawn with passVAO;
@@ -177,7 +180,13 @@ type Renderer struct {
 	// pipelines what the ops draw with; held tells that the framebuffer
 	// holds the last frame drawn. redrew is how much of it was drawn, for
 	// FrameInfo.
-	Partial   bool
+	Partial bool
+	// Unchanged has a frame the same as the last one drawn draw nothing,
+	// where frames otherwise draw whole: the framebuffer, an EGL window
+	// surface's on Android, keeps showing the last frame until the next
+	// swap, though its buffers keep nothing for a frame drawn in part.
+	// Drew tells whether to swap.
+	Unchanged bool
 	diff      scene.Differ
 	pipelines gpu.Pipelines
 	held      bool
@@ -693,6 +702,7 @@ func (r *Renderer) draw(s *scene.Scene) error {
 	if err := r.syncAtlas(&r.color, s.ColorAtlas, glRGBA8, glRGBA); err != nil {
 		return err
 	}
+	r.atlases = [2]*scene.Atlas{s.MaskAtlas, s.ColorAtlas}
 	if err := r.drawCanvases(s); err != nil {
 		return err
 	}
@@ -711,6 +721,9 @@ func (r *Renderer) draw(s *scene.Scene) error {
 // drawFrame draws the frame s into the framebuffer bound, only where it
 // changed since the last frame drawn when it holds that one (Partial).
 func (r *Renderer) drawFrame(s *scene.Scene) error {
+	if !r.Partial && r.Unchanged {
+		return r.drawChanged(s)
+	}
 	if !r.Partial || noPartial {
 		r.redrew = redrewWhole
 		return r.drawScene(s, &r.b)
@@ -742,6 +755,27 @@ func (r *Renderer) drawFrame(s *scene.Scene) error {
 	r.pipelines.Remember()
 	return nil
 }
+
+// drawChanged draws s whole unless the framebuffer holds it already
+// (Unchanged).
+func (r *Renderer) drawChanged(s *scene.Scene) error {
+	damage, known := r.diff.Diff(s)
+	if known && r.held && len(damage) == 0 {
+		r.redrew = redrewNothing
+		return nil
+	}
+	r.redrew, r.held = redrewWhole, false
+	if err := r.drawScene(s, &r.b); err != nil {
+		return err
+	}
+	r.held = true
+	r.diff.Remember(s)
+	return nil
+}
+
+// Drew reports whether the last Render drew into the framebuffer, which
+// it leaves as it was for a frame the same as the last one (Unchanged).
+func (r *Renderer) Drew() bool { return r.redrew != redrewNothing }
 
 // batchKey returns what batch i of the frame built draws with: its
 // program and blending (gpu.Pipelines).
@@ -808,6 +842,31 @@ func (r *Renderer) drawCanvas(c *scene.Image) error {
 	glBindFramebuffer(glFramebuffer, t.fb)
 	cs := c.Scene
 	cs.Width, cs.Height = c.W, c.H
+	// A canvas that keeps its glyphs (scene.Scene.Own) draws them from
+	// atlases of its own, in textures made for this drawing.
+	frame := [2]texture{r.mask, r.color}
+	defer func() {
+		for i, a := range [2]*texture{&r.mask, &r.color} {
+			if a.tex != frame[i].tex && a.tex != 0 {
+				glDeleteTextures(1, &a.tex)
+			}
+			*a = frame[i]
+		}
+	}()
+	if a := cs.MaskAtlas; a != nil && a != r.atlases[0] {
+		r.mask = texture{}
+		glActiveTexture(glTexture0)
+		if err := r.syncAtlas(&r.mask, a, glR8, glRed); err != nil {
+			return err
+		}
+	}
+	if a := cs.ColorAtlas; a != nil && a != r.atlases[1] {
+		r.color = texture{}
+		glActiveTexture(glTexture0)
+		if err := r.syncAtlas(&r.color, a, glRGBA8, glRGBA); err != nil {
+			return err
+		}
+	}
 	if err := r.drawScene(cs, &t.b); err != nil {
 		return err
 	}

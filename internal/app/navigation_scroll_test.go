@@ -316,45 +316,68 @@ func TestBackAndForward(t *testing.T) {
 	}
 }
 
-// With NM_FRAMES set, previews Acrylic controls over a synthetic soft backdrop, without claiming to render the Windows material.
+// With NM_FRAMES set, previews Acrylic, Mica, and Solid sidebars over synthetic backdrops in both appearances.
 func TestAcrylicSidebarFrames(t *testing.T) {
 	dir := os.Getenv("NM_FRAMES")
 	if dir == "" || runtime.GOOS != "windows" {
 		t.Skip()
 	}
-	for _, dark := range []bool{false, true} {
-		a := editTestApp()
-		a.settings.SidebarMaterial = "acrylic"
-		a.pl.Cue(a.playlists[10].Tracks)
-		tt := ui.NewTester(func(c *ui.Context) {
-			p := paletteFor(c.Theme())
-			ui.Box(c).Fill().Draw(func(painter *ui.Painter, r ui.Rect) {
-				painter.FillGradient(r, ui.LinearGradient{Angle: 160, Stops: []ui.GradientStop{
-					{Color: radixGreen(dark, 4).Mix(p.sidebar, 0.7), At: 0},
-					{Color: radixAmber(dark, 4).Mix(p.sidebar, 0.7), At: 0.5},
-					{Color: radixRed(dark, 4).Mix(p.sidebar, 0.7), At: 1},
-				}}, 0)
-			}).Children(func() { a.view(c) })
-		}, 1180, 780)
-		tt.SetDark(dark)
-		tt.SetVibrancy(true)
-		tt.Advance(400 * time.Millisecond)
-		tt.Frame()
-		name := "acrylic-sidebar-light.png"
-		if dark {
-			name = "acrylic-sidebar-dark.png"
-		}
-		f, err := os.Create(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = png.Encode(f, tt.Image())
-		closeErr := f.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if closeErr != nil {
-			t.Fatal(closeErr)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, material := range []string{"acrylic", "mica", "solid"} {
+		for _, dark := range []bool{false, true} {
+			a := editTestApp()
+			a.settings.SidebarMaterial = material
+			a.pl.Cue(a.playlists[10].Tracks)
+			tt := ui.NewTester(func(c *ui.Context) {
+				p := paletteFor(c.Theme())
+				ui.Box(c).Fill().Draw(func(painter *ui.Painter, r ui.Rect) {
+					switch material {
+					case "mica":
+						base := ui.Hex("#f3f3f3")
+						tint := ui.Hex("#e8eef2")
+						if dark {
+							base, tint = ui.Hex("#202020"), ui.Hex("#242a2e")
+						}
+						painter.FillGradient(r, ui.LinearGradient{Angle: 150, Stops: []ui.GradientStop{
+							{Color: base, At: 0}, {Color: tint, At: 0.65}, {Color: base, At: 1},
+						}}, 0)
+					default:
+						painter.FillGradient(r, ui.LinearGradient{Angle: 160, Stops: []ui.GradientStop{
+							{Color: radixGreen(dark, 4).Mix(p.sidebar, 0.7), At: 0},
+							{Color: radixAmber(dark, 4).Mix(p.sidebar, 0.7), At: 0.5},
+							{Color: radixRed(dark, 4).Mix(p.sidebar, 0.7), At: 1},
+						}}, 0)
+					}
+				}).Children(func() { a.view(c) })
+			}, 1180, 780)
+			tt.SetDark(dark)
+			tt.SetVibrancy(material != "solid")
+			tt.Advance(400 * time.Millisecond)
+			tt.Frame()
+			if daily, ok := tt.Find("每日推荐"); ok {
+				tt.Move(daily.X+30, daily.Y+daily.H/2)
+				tt.Advance(300 * time.Millisecond)
+				tt.Frame()
+			}
+			appearance := "light"
+			if dark {
+				appearance = "dark"
+			}
+			name := material + "-sidebar-" + appearance + ".png"
+			f, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = png.Encode(f, tt.Image())
+			closeErr := f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if closeErr != nil {
+				t.Fatal(closeErr)
+			}
 		}
 	}
 }

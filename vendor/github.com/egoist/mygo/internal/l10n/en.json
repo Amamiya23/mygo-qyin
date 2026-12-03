@@ -671,6 +671,10 @@
   "@copied": {
     "description": "What the copy button of a code block of Markdown says once it copied the code."
   },
+  "frontMatter": "Front matter",
+  "@frontMatter": {
+    "description": "Names the collapsible block of a view of Markdown that holds a document's front matter, the metadata at its start."
+  },
   "copyAsMarkdown": "Copy as Markdown",
   "@copyAsMarkdown": {
     "description": "An item of the menu of a view of Markdown."
@@ -899,6 +903,10 @@
   "selectFolder": "Select Folder",
   "@selectFolder": {
     "description": "The title of the dialog that chooses a folder."
+  },
+  "notAFolder": "This location can’t be chosen. Choose a folder instead.",
+  "@notAFolder": {
+    "description": "What the dialog that chooses a folder says on Windows, staying open, when the user chooses a place that is not a folder of a disk or a network share, as This PC."
   },
   "clearTerminal": "Clear",
   "@clearTerminal": {

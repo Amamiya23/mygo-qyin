@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -43,8 +44,10 @@ type headless struct {
 	opened        []string
 	// escapes counts the Escapes nothing handled.
 	escapes int
-	// stack is the system's stack of screens tests give the window.
+	// stack is the system's stack of screens tests give the window, and
+	// touch what its touch screen's system shows.
 	stack platform.StackSurface
+	touch platform.TouchSurface
 	// titleDoubles counts the double clicks a DragWindow handle left to
 	// the window.
 	titleDoubles int
@@ -113,8 +116,8 @@ func (h *headless) framesAtOnce() bool                { return h.atOnce }
 func (h *headless) occluded() bool                    { return h.hidden }
 
 // textSystem returns the window's text system, making its own the first
-// time, as a Tester's window shapes and paints apart from the others'
-// shared one (#1722).
+// time, as a Recorder's window shapes and paints apart from the others'
+// shared one (#1722); a Tester's takes one before (testerTexts).
 func (h *headless) textSystem() *text.System {
 	if h.text == nil {
 		h.text = text.New()
@@ -262,7 +265,9 @@ func (h *headless) image() *image.RGBA {
 func coreRender(view func(c *context), width, height int, scale float32) *image.RGBA {
 	t := coreNewTester(view, width, height)
 	t.SetScale(scale)
-	return t.Image()
+	img := t.Image()
+	t.end()
+	return img
 }
 
 // Tester runs a view without a window, as a test drives it: it renders
@@ -285,6 +290,11 @@ type Tester struct {
 	// how hard it presses (UsePointer).
 	pointer  PointerType
 	pressure float32
+	// mods are the modifier keys held by HoldModifiers.
+	mods platform.Modifiers
+	// textLeft gives the window's text system back to the Testers after
+	// this one as it ends (keepText).
+	textLeft runtime.Cleanup
 }
 
 // NewTester starts testing view in a window of width×height DIPs. Two
@@ -305,6 +315,11 @@ type TesterOptions struct {
 	Preferences Preferences
 	// Dark starts in the dark appearance (SetDark).
 	Dark bool
+	// Now is the time the Tester's clock starts at, which only Advance
+	// moves (Tester.Now): the same in every run, so that a drawing that
+	// reads the time (Painter.Now, Context.Now) draws the same pixels.
+	// The zero time starts it at the system's time, as NewTester does.
+	Now time.Time
 }
 
 // NewTesterWith starts testing view in a window of width×height DIPs, as
@@ -312,8 +327,15 @@ type TesterOptions struct {
 //
 //	tt := ui.NewTesterWith(view, 400, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 func coreNewTesterWith(view func(c *context), width, height int, o TesterOptions) *Tester {
-	h := &headless{w: float32(width), h: float32(height), scale: 1, prefs: platformPreferences(o.Preferences), dark: o.Dark}
-	t := &Tester{rt: newRuntime(view, h), h: h, now: time.Now()}
+	// The window's text system is one an earlier Tester left, or its own
+	// (testerTexts).
+	h := &headless{w: float32(width), h: float32(height), scale: 1, prefs: platformPreferences(o.Preferences), dark: o.Dark, text: takeTesterText()}
+	now := o.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	t := &Tester{rt: newRuntime(view, h), h: h, now: now}
+	t.keepText()
 	t.rt.clock = t.Now
 	h.clock = t.Now
 	t.rt.collect = true
@@ -437,6 +459,11 @@ func (t *Tester) send(ev platform.SurfaceEvent) {
 		if ev.Touch {
 			ev.Pointer = platform.PointerTouch // TouchDown
 		}
+		ev.Mods |= t.mods
+	case platform.PointerScroll, platform.PointerZoom, platform.PointerLeave, platform.WebViewPress:
+		ev.Mods |= t.mods
+	case platform.SurfaceBlur:
+		t.mods = 0
 	}
 	if ev.Kind == platform.PointerDown && ev.Clicks == 0 {
 		// Counted as a backend counts.
@@ -734,11 +761,10 @@ func (t *Tester) targetLabelCenter(n *labelNode, button int) (float32, float32, 
 			t.rt.handler(hit) == t.rt.handler(named) {
 			matches = true
 		}
-		for i := range t.rt.c.used {
-			e := t.rt.nodeAt(uint32(i))
-			if e.id == want.id && e.focusTo != nil && got == e.focusTo.st && slices.Contains(hit, n.id) {
+		if s := t.rt.states[want.id]; s != nil && s.seen == t.rt.frame && s.pass == t.rt.pass && s.node != nil {
+			e := s.node
+			if f := e.resolve(e.focusTo); f != nil && got == f.st && slices.Contains(hit, n.id) {
 				matches = true
-				break
 			}
 		}
 	}
@@ -775,8 +801,9 @@ func (t *Tester) ClickWith(mods Modifiers, s string) error {
 	return nil
 }
 
-// ClickAtWith clicks at (x, y), in DIPs, holding the modifier keys mods:
-// a web view that takes the pointer there (WebViewAt) takes the click.
+// ClickAtWith clicks at (x, y), in DIPs, holding the modifier keys mods
+// (combined with any held by HoldModifiers): a web view that takes the
+// pointer there (WebViewAt) takes the click.
 func (t *Tester) ClickAtWith(mods Modifiers, x, y float32) {
 	m := platform.Modifiers(mods)
 	if t.webViewPress(x, y, 0, m) {
@@ -997,10 +1024,26 @@ func (t *Tester) Scroll(x, y, dx, dy float32) {
 	t.send(platform.SurfaceEvent{Kind: platform.PointerScroll, X: float64(x), Y: float64(y), DX: float64(dx), DY: float64(dy), Precise: true})
 }
 
+// DragFiles drags files from another app over (x, y) without dropping
+// them, as from Finder, and reports whether an element there takes them:
+// the frame it draws then shows FileDragOver on that element. DragFilesOut
+// drags them out of the window again, and DropFiles drops them.
+func (t *Tester) DragFiles(x, y float32) bool {
+	taken := t.rt.event(platform.SurfaceEvent{Kind: platform.FileDragOver, X: float64(x), Y: float64(y)})
+	t.settle()
+	return taken
+}
+
+// DragFilesOut drags the files DragFiles dragged over the window out of it,
+// without dropping them, so that no element shows FileDragOver.
+func (t *Tester) DragFilesOut() {
+	t.send(platform.SurfaceEvent{Kind: platform.FileDragLeave})
+}
+
 // DropFiles drops files dragged from another app at (x, y), as from
 // Finder, and reports whether an element took them (DroppedFiles).
 func (t *Tester) DropFiles(x, y float32, paths ...string) bool {
-	t.send(platform.SurfaceEvent{Kind: platform.FileDragOver, X: float64(x), Y: float64(y)})
+	t.DragFiles(x, y)
 	taken := t.rt.event(platform.SurfaceEvent{Kind: platform.FileDrop, X: float64(x), Y: float64(y), Files: paths})
 	t.settle()
 	return taken
@@ -1047,9 +1090,11 @@ func (t *Tester) TouchCancel(id uint64) {
 }
 
 // HoldModifiers presses or lets go of modifier keys on their own, as holding
-// Cmd does, leaving mods held.
+// Cmd does, leaving mods held across subsequent pointer, scroll and zoom
+// events until HoldModifiers(0) or losing focus.
 func (t *Tester) HoldModifiers(mods Modifiers) {
-	t.send(platform.SurfaceEvent{Kind: platform.ModifiersChanged, Mods: platform.Modifiers(mods)})
+	t.mods = platform.Modifiers(mods)
+	t.send(platform.SurfaceEvent{Kind: platform.ModifiersChanged, Mods: t.mods})
 }
 
 // Key presses a key with modifiers.
@@ -1253,3 +1298,5 @@ func (t *Tester) Focused(s string) bool {
 }
 
 func (h *headless) stackSurface() platform.StackSurface { return h.stack }
+
+func (h *headless) touchSurface() platform.TouchSurface { return h.touch }

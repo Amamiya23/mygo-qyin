@@ -47,7 +47,7 @@ func TestSongShelfPlayback(t *testing.T) {
 					if all {
 						a.songShelfPage(c)
 					} else {
-						a.songShelf(c, shelf)
+						a.songShelf(c, shelf, true)
 					}
 				})
 			}
@@ -147,7 +147,7 @@ func TestSongShelfCarouselTailPlayback(t *testing.T) {
 	shelf.Tracks = shelf.Tracks[:9]
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.pal = paletteFor(c.Theme())
-		ui.Column(c).Fill().Children(func() { a.songShelf(c.Key(shelf), shelf) })
+		ui.Column(c).Fill().Children(func() { a.songShelf(c.Key(shelf), shelf, true) })
 	}, 1200, 500)
 	tt.Frame()
 	if err := tt.Click(shelf.Tracks[8].Name); err == nil {
@@ -186,7 +186,7 @@ func TestSongShelfCarouselRapidClicks(t *testing.T) {
 	shelf := &a.songShelves.shelves[0]
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.pal = paletteFor(c.Theme())
-		ui.Column(c).Fill().Children(func() { a.songShelf(c.Key(shelf), shelf) })
+		ui.Column(c).Fill().Children(func() { a.songShelf(c.Key(shelf), shelf, true) })
 	}, 1200, 500)
 	tt.Frame()
 	for i := 0; i < 8; i++ {
@@ -228,7 +228,7 @@ func TestSongShelfCarouselIndependentAndRefresh(t *testing.T) {
 		ui.Column(c).Fill().Children(func() {
 			for i := range d.shelves {
 				shelf := &d.shelves[i]
-				a.songShelf(c.Key(shelf), shelf)
+				a.songShelf(c.Key(shelf), shelf, true)
 			}
 		})
 	}, 1200, 700)
@@ -301,7 +301,7 @@ func TestSongShelfCarouselResize(t *testing.T) {
 	shelf := &a.songShelves.shelves[0]
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.pal = paletteFor(c.Theme())
-		ui.Column(c).Fill().Children(func() { a.songShelf(c.Key(shelf), shelf) })
+		ui.Column(c).Fill().Children(func() { a.songShelf(c.Key(shelf), shelf, true) })
 	}, 1200, 500)
 	tt.Frame()
 	if err := tt.Click("下一组歌曲：" + shelf.Title); err != nil {
@@ -329,7 +329,7 @@ func TestSongShelfCarouselInput(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.pal = paletteFor(c.Theme())
 		ui.Column(c).Fill().Children(func() {
-			a.songShelf(c.Key(shelf), shelf)
+			a.songShelf(c.Key(shelf), shelf, true)
 			ui.ButtonBase(c.Key("outside")).Label("货架外按钮").Height(32)
 		})
 	}, 1200, 500)
@@ -375,7 +375,7 @@ func TestSongShelfCarouselFocusRetention(t *testing.T) {
 			shelf.Tracks = shelf.Tracks[:count]
 			tt := ui.NewTester(func(c *ui.Context) {
 				a.pal = paletteFor(c.Theme())
-				ui.Column(c).Fill().Children(func() { a.songShelf(c.Key(shelf), shelf) })
+				ui.Column(c).Fill().Children(func() { a.songShelf(c.Key(shelf), shelf, true) })
 			}, 1200, 500)
 			tt.Frame()
 			if count == 9 {
@@ -444,9 +444,15 @@ func TestSongShelfLikeAndMenu(t *testing.T) {
 	defer func() { likeSong, copyText = realLike, realCopy }()
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.pal = paletteFor(c.Theme())
-		ui.Column(c).Fill().Children(func() { a.songShelfRow(c, shelf, 0) })
+		ui.Column(c).Fill().Children(func() { a.songShelfRow(c, shelf, 0, true) })
 	}, 400, 200)
 	tt.Frame()
+	row, ok := tt.Find(shelf.Tracks[0].Name)
+	if !ok {
+		t.Fatal("shelf song missing")
+	}
+	tt.Move(row.X+12, row.Y+12)
+	tt.Advance(rowHoverRevealDelay + 10*time.Millisecond)
 	if err := tt.Click("喜欢"); err != nil {
 		t.Fatal(err)
 	}

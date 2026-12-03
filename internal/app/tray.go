@@ -144,7 +144,7 @@ func (a *app) trayMenu() *mygo.Menu {
 	}
 	items = append(items,
 		&mygo.MenuItem{Label: "设置…", Click: run(front(a.openSettings))},
-		&mygo.MenuItem{Label: "检查更新…", Click: run(front(checkForUpdates))},
+		&mygo.MenuItem{Label: "检查更新…", Click: run(front(func() { a.checkForUpdates(true) }))},
 		mygo.Separator(),
 		&mygo.MenuItem{Label: "退出" + name, Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	)

@@ -17,6 +17,7 @@ type taskbarLyrics struct {
 	coverWin          *mygo.Window
 	controls          *mygo.Window
 	controlsOpen      bool
+	controlsInfo      ui.Handle
 	coverReady        bool
 	scrub             scrubState
 	stop              func()

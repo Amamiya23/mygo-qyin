@@ -57,11 +57,12 @@ func (t *Toast) life() time.Duration {
 	return t.Timeout
 }
 
-// toast is a toast the window holds, under key: it showed for spent,
-// and since at while the time of the toasts runs.
+// toast is a toast the window holds, under key, added as the n-th: it
+// showed for spent, and since at while the time of the toasts runs.
 type toast struct {
 	Toast
 	key   uint64
+	n     uint64
 	spent time.Duration
 	at    time.Time
 }
@@ -108,7 +109,7 @@ func (c *context) AddToast(t Toast) string {
 	if t.ID == "" {
 		t.ID = "toast-" + strconv.FormatUint(rt.nextToast, 10)
 	}
-	ts := toast{Toast: t, key: rt.nextToast, at: c.now}
+	ts := toast{Toast: t, key: rt.nextToast, n: rt.nextToast, at: c.now}
 	if i := rt.toastIndex(t.ID); i >= 0 {
 		ts.key = rt.toasts[i].key
 		rt.toasts[i] = ts
@@ -318,14 +319,22 @@ func coreToastBase(c *context, t Toast) toastParts {
 func (p toastParts) Left() time.Duration { return p.left }
 
 // ActionButton creates a button without a look, as ButtonBase does, that
-// runs the toast's OnAction and closes it. Give it children, as the
-// toast's Action.
+// runs the toast's OnAction and closes it, unless OnAction added a toast
+// with its ID. Give it children, as the toast's Action.
 func (p toastParts) ActionButton() *node {
 	b := coreButtonBase(p.c)
 	if b.Clicked() {
-		if i := p.c.rt.toastIndex(p.id); i >= 0 {
-			if action := p.c.rt.toasts[i].OnAction; action != nil {
+		rt := p.c.rt
+		if i := rt.toastIndex(p.id); i >= 0 {
+			n := rt.toasts[i].n
+			if action := rt.toasts[i].OnAction; action != nil {
 				action()
+			}
+			if i := rt.toastIndex(p.id); i >= 0 && rt.toasts[i].n != n {
+				// The action showed this one, as of a retry that failed
+				// again.
+				rt.consumed = true
+				return b
 			}
 		}
 		p.c.CloseToast(p.id)
@@ -343,59 +352,16 @@ func (p toastParts) CloseButton() *node {
 	return b
 }
 
-type toastPlacement struct {
-	anchor       *node
-	place        func(*node, toastPlacement) // set only by SetToastAnchor
-	left, bottom float32
-	set          bool
-}
-
-// SetToastInsets sets the left and bottom insets, in DIPs, of the default
-// toast viewport for the current build pass. Zero puts an edge flush with
-// the window. ToastViewportBase controls its own placement.
-func (c *Context) SetToastInsets(left, bottom float32) {
-	if raw := c.build(); raw != nil {
-		raw.toastPlacement = toastPlacement{left: max(0, left), bottom: max(0, bottom), set: true}
-	}
-}
-
-// SetToastAnchor aligns the default toast stack left above an element in
-// the current build pass. left is the horizontal inset from the anchor's
-// left edge; gap is the space above it, both in DIPs.
-func (c *Context) SetToastAnchor(anchor Element, left, gap float32) {
-	if raw := c.build(); raw != nil {
-		if n := anchor.nodeFor(raw.rt); n != nil {
-			raw.toastPlacement = toastPlacement{anchor: n, place: placeAnchoredToasts, left: max(0, left), bottom: max(0, gap), set: true}
-		}
-	}
-}
-
-func placeAnchoredToasts(viewport *node, pos toastPlacement) {
-	viewport.AttachTo(pos.anchor, AnchorTopLeft, AnchorBottomLeft).
-		Margin(0, 0, pos.bottom, pos.left).AlignItems(Start)
-}
-
 // buildToasts builds the toasts with the theme's look, unless the view
 // built them with ToastViewportBase.
 func (rt *engine) buildToasts(c *context) {
 	t := c.theme
 	fill, text := t.inverse()
 	toastViewport(c, false, func(viewport *node, toasts []Toast) {
-		pos := c.toastPlacement
-		maxWidth := c.w - t.Space(12)
-		viewport.Gap(t.Space(2))
-		if pos.place != nil {
-			pos.place(viewport, pos)
-		} else {
-			if !pos.set {
-				pos.bottom = t.Space(6)
-			}
-			viewport.Left(pos.left).Bottom(pos.bottom).AlignItems(Center)
-			maxWidth -= pos.left
-		}
+		viewport.Bottom(t.Space(6)).AlignItems(Center).Gap(t.Space(2))
 		for _, ts := range toasts {
 			p := coreToastBase(c, ts)
-			box := p.Root.Row().AlignItems(Center).Gap(t.Space(4)).Padding(t.Space(2.5), t.Space(4)).Radius(t.Space(2)).MaxWidth(maxWidth).
+			box := p.Root.Row().AlignItems(Center).Gap(t.Space(4)).Padding(t.Space(2.5), t.Space(4)).Radius(t.Space(2)).MaxWidth(c.w - t.Space(12)).
 				Background(fill).TextColor(text)
 			box.Shadow(0, 6, 20, 0, RGBA(0, 0, 0, 0.25))
 			// It fades in, and out at the end.

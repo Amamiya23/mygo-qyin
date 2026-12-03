@@ -273,7 +273,7 @@ func (a *app) userPage(c *ui.Context) {
 	}
 	u := d.user
 	own := a.profile != nil && a.profile.UserID == id
-	a.scrollPage(c, func() {
+	a.scrollPageRows(c, func(allowHover bool, glide *hoverGlideTarget) {
 		ui.Row(c).Gap(28).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(artistPhotoSize, artistPhotoSize).Radius(artistPhotoSize/2).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
 				a.coverFill(c, u.AvatarURL, 600, artistPhotoSize/2)
@@ -306,9 +306,14 @@ func (a *app) userPage(c *ui.Context) {
 			if len(d.podcasts) == 0 {
 				a.empty(c, "还没有订阅播客")
 			}
-			ui.Grid(c).Columns(a.columns(c, 340)).GapX(8).GapY(4).Margin(0, -12).Children(func() {
+			columns := a.columns(c, 340)
+			var podcastGlide *hoverGlideTarget
+			if columns == 1 {
+				podcastGlide = glide
+			}
+			ui.Grid(c).Columns(columns).GapX(8).GapY(4).Margin(0, -12).Children(func() {
 				for i := range d.podcasts {
-					a.podcastRow(c.Key(d.podcasts[i].ID), &d.podcasts[i])
+					a.podcastRow(c.Key(d.podcasts[i].ID), &d.podcasts[i], allowHover, podcastGlide)
 				}
 			})
 		}
@@ -327,18 +332,21 @@ func (a *app) userPage(c *ui.Context) {
 }
 
 // userRow is a user in a list, opening their page.
-func (a *app) userRow(c *ui.Context, u *qqmusic.User) {
+func (a *app) userRow(c *ui.Context, u *qqmusic.User, allowHover bool, glide *hoverGlideTarget) {
 	p := a.pal
 	row := ui.ButtonBase(c).Padding(10, 12).Gap(14).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(u.Nickname)
-	if row.Hovered() {
-		row.Background(p.hover)
+	hovered := allowHover && row.Hovered()
+	glide.background(row, p, false, hovered)
+	metaColor := p.muted
+	if hovered {
+		metaColor = p.muted.Mix(p.text, 0.22)
 	}
 	row.Children(func() {
 		a.cover(c, u.AvatarURL, 120, 48, 24)
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, u.Nickname).FontSize(14).FontWeight(600).SingleLine()
 			if u.Signature != "" {
-				ui.Text(c, u.Signature).FontSize(12.5).TextColor(p.muted).SingleLine()
+				ui.Text(c, u.Signature).FontSize(12.5).TextColor(metaColor).SingleLine()
 			}
 		})
 	})

@@ -320,12 +320,29 @@ func (a *app) scrollPage(c *ui.Context, content func()) {
 }
 
 func (a *app) scrollPageWithState(c *ui.Context, state *ui.ScrollState, content func()) {
-	top, bottom := a.insets(c)
-	ui.Scroll(c.Key(a.route)).TrackScroll(state).Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
+	a.pageScroll(c, state).Children(func() {
 		a.startMark(c)
 		defer a.endMark(c)
 		content()
 	})
+}
+
+func (a *app) scrollPageRows(c *ui.Context, content func(allowHover bool, glide *hoverGlideTarget)) {
+	state := &a.pageState().scroll
+	scroll := a.pageScroll(c, state)
+	allowHover := scrollHoverAllowed(c, scroll, state.Y)
+	top, bottom := a.insets(c)
+	glide := hoverGlide(c, scroll, quietHoverTint(a.pal), 10, listHoverGlideDuration, top, bottom)
+	scroll.Children(func() {
+		a.startMark(c)
+		defer a.endMark(c)
+		content(allowHover, glide)
+	})
+}
+
+func (a *app) pageScroll(c *ui.Context, state *ui.ScrollState) ui.Element {
+	top, bottom := a.insets(c)
+	return ui.Scroll(c.Key(a.route)).TrackScroll(state).Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
 }
 
 // listPageWithKey gives album grids the same row shell as track lists, keeping

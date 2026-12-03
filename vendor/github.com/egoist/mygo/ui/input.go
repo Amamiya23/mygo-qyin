@@ -11,7 +11,7 @@ import (
 
 // event handles a surface event on the main thread. It reports whether
 // an element takes files dragged over or dropped at the event's position,
-// the key pressed or the composition (platform.WindowHandler.SurfaceEvent).
+// the key pressed, the scroll or the composition (platform.WindowHandler.SurfaceEvent).
 func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 	if ev.Kind == platform.SurfaceCommandEnabled {
 		// A menu asking about its item changes nothing.
@@ -77,9 +77,9 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 	if rt.insp.pointer(rt, ev, x, y) {
 		return true
 	}
-	if ev.Touch && touchInput != nil {
+	if touch := touchFuncs.Load(); ev.Touch && touch != nil {
 		x, y = rt.aimTouch(ev.Kind, x, y)
-		if touchInput(rt, ev, x, y) {
+		if touch.input(rt, ev, x, y) {
 			return false
 		}
 	}
@@ -91,7 +91,9 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 	case platform.SurfaceFrame:
 		rt.surfaceFrame()
 	case platform.SurfaceResize:
-		rt.requestFrame()
+		// A native layout can resize the surface while a frame is building.
+		// The replacement frame must survive requestFrame's inFrame guard.
+		rt.changed()
 	case platform.SurfaceShown:
 		// A video goes on from where it stood out of sight.
 		rt.shown = rt.now()
@@ -135,7 +137,11 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 		}
 	case platform.PointerScroll:
 		rt.pointerMove(x, y)
-		rt.scroll(float32(ev.DX), float32(ev.DY), Modifiers(ev.Mods), ev.Precise, ev.Momentum)
+		took, sideways := rt.scroll(float32(ev.DX), float32(ev.DY), Modifiers(ev.Mods), ev.Precise, ev.Momentum)
+		taken = took
+		if ev.Swipe {
+			taken = sideways
+		}
 	case platform.PointerZoom:
 		rt.pointerMove(x, y)
 		rt.zoom(float32(ev.Scale), float32(ev.Rotation), Modifiers(ev.Mods))
@@ -143,6 +149,9 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 		rt.modsChanged(Modifiers(ev.Mods))
 		rt.holdKey(Modifiers(ev.Mods), Key(ev.Key), Key(ev.PhysicalKey))
 		taken = rt.keyDownPhysical(Modifiers(ev.Mods), Key(ev.Key), Key(ev.PhysicalKey), KeyCode(ev.Code), ev.Repeat)
+		if ev.Handled != nil {
+			*ev.Handled = rt.keyHandled
+		}
 	case platform.ModifiersChanged:
 		rt.modsChanged(Modifiers(ev.Mods))
 	case platform.RawKeyPressed, platform.RawKeyReleased:
@@ -156,6 +165,9 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 		}
 		delete(rt.byPosition, physical)
 		rt.releaseKey(key, physical)
+		if key == KeySpace {
+			rt.spaceReleased()
+		}
 		rt.observeFocus(InputEvent{Kind: InputKeyUp, Key: key, PhysicalKey: physical, Code: KeyCode(ev.Code), Mods: Modifiers(ev.Mods)})
 		if h := rt.focusHandler(); h != nil {
 			rt.deliver(h, InputEvent{Kind: InputKeyUp, Key: key, PhysicalKey: physical, Code: KeyCode(ev.Code), Mods: Modifiers(ev.Mods)})
@@ -165,6 +177,8 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 	case platform.TextComposition:
 		taken = rt.editEvent(rt.replaced(editEvent{kind: editCompose, text: ev.Text, caret: ev.Caret}, ev))
 	case platform.SurfaceCommand:
+		// The system's edit menu closes as its command is chosen.
+		rt.touchText.menu = false
 		rt.editEvent(editEvent{kind: editCommand, text: ev.Text, repeat: ev.Repeat})
 	case platform.SurfaceFocus:
 		rt.windowFocused = true
@@ -177,10 +191,12 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 		rt.modsChanged(0)
 		clear(rt.byPosition)
 		rt.releaseKeys()
-		if p := rt.pressed; p != nil {
-			x, y := p.local(rt.pointerX, rt.pointerY)
-			rt.endPress(p.input, x, y)
+		rt.spacePressed = 0
+		button := -1
+		if held != 0 {
+			button = bits.TrailingZeros8(held)
 		}
+		rt.pointerCancel(button)
 		rt.focusChanged()
 	case platform.FileDragOver:
 		taken = rt.fileDrag(x, y)
@@ -626,6 +642,15 @@ func (rt *engine) pointerDown(x, y float32, button int, mods Modifiers, clicks i
 		h.drag.reset(rt.now(), x, y)
 		return
 	}
+	if button == 0 && clicks == 1 && target != nil && target.passClick {
+		// The first click on an EditableText outside a list goes where it
+		// would on a Text, to a card around it that takes clicks; counted
+		// as the text's, the next press makes the text's double click.
+		// With nothing around that takes it, the text keeps its click.
+		if o := rt.interactiveAround(chain, target); o != nil {
+			target = o
+		}
+	}
 	if button == 1 && rt.menuPress(chain, x, y) {
 		return
 	}
@@ -732,6 +757,20 @@ func (rt *engine) pointerCancel(button int) {
 		return
 	}
 	rt.pointerUp(button, 0, true)
+}
+
+// interactiveAround returns the first interactive element of chain, from
+// the innermost out, around s, or nil.
+func (rt *engine) interactiveAround(chain []uint64, s *state) *state {
+	around := false
+	for _, id := range chain {
+		if id == s.id {
+			around = true
+		} else if o := rt.states[id]; around && o != nil && o.flags&interactive != 0 {
+			return o
+		}
+	}
+	return nil
 }
 
 // countPress counts the backend's n-th quick press from the first on the
@@ -903,7 +942,11 @@ func (s *state) quietClick(mods Modifiers) {
 	s.click(mods)
 }
 
-func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise, momentum bool) {
+// scroll gives a scroll to the elements under the pointer, and reports
+// whether a handler took it or a container moved, and sideways whether a
+// handler took it or a container moved sideways: a touchpad's swipe
+// between pages goes on where nothing did.
+func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise, momentum bool) (took, sideways bool) {
 	chain := rt.appendHitChain(rt.chain[:0], rt.pointerX, rt.pointerY)
 	rt.chain = chain[:0]
 	// From the innermost element out, the first handling its input to
@@ -915,13 +958,13 @@ func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise, momentum bool)
 	ev := InputEvent{Kind: InputScroll, DX: dx, DY: dy, Mods: mods, Precise: precise, Momentum: momentum}
 	for _, id := range chain {
 		if s := rt.states[id]; s != nil && s.input != nil && s.flags&flagDisabled == 0 && rt.deliver(s, ev) {
-			return
+			return true, true
 		}
 	}
 	// Shift turns the wheel sideways: down is toward the end, which is
 	// to the left right to left.
-	sideways := mods&Shift != 0 && dx == 0
-	if sideways {
+	shifted := mods&Shift != 0 && dx == 0
+	if shifted {
 		dx, dy = dy, 0
 	}
 	// A wheel's notches glide, as browsers scroll them; a touchpad's
@@ -933,14 +976,14 @@ func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise, momentum bool)
 			continue
 		}
 		sx, sy := s.vector(rt.pointerX, rt.pointerY, dx, dy)
-		if sideways && s.rtl {
+		if shifted && s.rtl {
 			sx = -sx
 		}
 		if !precise {
 			// A notch goes to the next place of a container that snaps.
 			if moved, took := rt.snapNotch(s, sx, sy); took {
 				if moved {
-					return
+					return true, sx != 0
 				}
 				continue
 			}
@@ -948,11 +991,12 @@ func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise, momentum bool)
 		if glide {
 			if wheelMoves(s, sx, sy) {
 				rt.wheelScroll(s, sx, sy)
-				return
+				return true, sx != 0
 			}
 			continue
 		}
 		s.wheel = nil
+		x := s.scrollX
 		if scrollBy(s, sx, sy) {
 			if s.snap != nil {
 				// It rests at a place once the fingers, and the momentum
@@ -960,20 +1004,27 @@ func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise, momentum bool)
 				s.snap.scrolled(rt, s, snapSettle)
 			}
 			rt.requestFrame()
-			return
+			return true, s.scrollX != x
 		}
 	}
+	return false, false
 }
 
-// zoom gives a pinch to the element under the pointer that handles its
-// input; no element zooms of its own.
+// zoom gives a pinch or twist to the innermost element under the pointer
+// that handles it; one whose handler leaves it passes it on to the handlers
+// around it, as scroll does. No element zooms of its own.
 func (rt *engine) zoom(scale, rotation float32, mods Modifiers) {
 	if scale <= 0 || scale == 1 && rotation == 0 {
 		return
 	}
 	chain := rt.appendHitChain(rt.chain[:0], rt.pointerX, rt.pointerY)
 	rt.chain = chain[:0]
-	rt.deliver(rt.handler(chain), InputEvent{Kind: InputZoom, Scale: scale, Rotation: rotation, Mods: mods})
+	ev := InputEvent{Kind: InputZoom, Scale: scale, Rotation: rotation, Mods: mods}
+	for _, id := range chain {
+		if s := rt.states[id]; s != nil && s.input != nil && s.flags&flagDisabled == 0 && rt.deliver(s, ev) {
+			return
+		}
+	}
 }
 
 // dragTo returns the offset of content whose thumb moved by moved DIPs
@@ -1046,9 +1097,9 @@ func (rt *engine) scrollKey(mods Modifiers, key Key) bool {
 		page = 1
 	case mods == 0 && key == KeyPageUp, mods == Shift && key == KeySpace:
 		page = -1
-	case (mods == 0 || mods == Cmd) && key == KeyHome, mods == Cmd && key == KeyUp && runtime.GOOS == "darwin":
+	case (mods == 0 || mods == Cmd) && key == KeyHome, mods == Cmd && key == KeyUp && platform.MacKeys:
 		dy = -far
-	case (mods == 0 || mods == Cmd) && key == KeyEnd, mods == Cmd && key == KeyDown && runtime.GOOS == "darwin":
+	case (mods == 0 || mods == Cmd) && key == KeyEnd, mods == Cmd && key == KeyDown && platform.MacKeys:
 		dy = far
 	default:
 		return false
@@ -1107,10 +1158,20 @@ func (rt *engine) claimed(k keyEvent) bool { return rt.claimedBy(k, true) }
 // claimedBy reports whether an element around the focus handles the key as
 // a shortcut, or, when window is set, the window.
 func (rt *engine) claimedBy(k keyEvent, window bool) bool {
+	return rt.claimedAround(k, window, false)
+}
+
+// claimedAround is claimedBy, past the shortcuts of elements around the
+// focus that yield to a control inside them (yieldingShortcut) when
+// control is set: the focus is a control that acts on the key.
+func (rt *engine) claimedAround(k keyEvent, window, control bool) bool {
 	var chain []uint64
 	for _, r := range rt.regs {
 		if r.mods != k.mods || r.key != k.key || r.overlay {
 			continue // an overlay takes what the focus leaves
+		}
+		if control && r.yields && r.id != rt.focused {
+			continue
 		}
 		if r.id == 0 {
 			if window {
@@ -1147,16 +1208,24 @@ func (rt *engine) keyDownPhysical(mods Modifiers, key, physical Key, code KeyCod
 	} else if !repeat {
 		delete(rt.byPosition, physical)
 	}
+	rt.keyHandled = false
 	if rt.inspectKey(mods, key) {
+		rt.keyHandled = true
 		return true
 	}
 	rt.observeFocus(InputEvent{Kind: InputKeyDown, Key: key, PhysicalKey: physical, Code: code, Mods: mods, Repeat: repeat})
 	k := keyEvent{mods, key, repeat}
 	if key == KeyEscape && mods == 0 && rt.dragCancel() {
+		rt.keyHandled = true
 		return true
 	}
 	if h := rt.focusHandler(); h != nil && !rt.claimed(k) && rt.deliver(h, InputEvent{Kind: InputKeyDown, Key: key, PhysicalKey: physical, Code: code, Mods: mods, Repeat: repeat}) {
 		rt.blinkStart = rt.now()
+		// An element taking text itself (TextCaret), as a terminal, takes
+		// the keys that type to wait for their text, which the input
+		// method brings after them as InputText: kept to type, as a text
+		// input keeps them. It drops the text of one it acted on itself.
+		rt.keyHandled = !(typesText(k) && h.editor == nil && h.takesText)
 		return true
 	}
 	if s := rt.states[rt.focused]; s != nil && s.editor != nil && s.editor.onTextKey != nil && s.flags&flagEditable != 0 &&
@@ -1165,12 +1234,15 @@ func (rt *engine) keyDownPhysical(mods Modifiers, key, physical Key, code KeyCod
 		// keys and text before it, which it reads.
 		rt.blinkStart = rt.now()
 		rt.requestFrame()
+		rt.keyHandled = true
 		return true
 	}
 	if (key == KeyContextMenu && mods == 0 || key == KeyF10 && mods == Shift) && !rt.claimed(k) && rt.menuKey() {
 		return false
 	}
-	if s := rt.states[rt.focused]; s != nil && s.editor != nil && s.flags&(flagEditable|flagSelectable) != 0 && s.editor.wants(k) {
+	if s := rt.states[rt.focused]; s != nil && s.editor != nil && s.flags&(flagEditable|flagSelectable) != 0 &&
+		(s.editor.wants(k) || s.editor.takesUnclaimed(k) && !rt.claimed(k)) &&
+		!(k.mods == Cmd && k.key == KeyC && rt.copiesNothing(s)) {
 		if rt.textSelectionKey(s, k) {
 			rt.requestFrame()
 			return false
@@ -1205,7 +1277,7 @@ func (rt *engine) keyDownPhysical(mods Modifiers, key, physical Key, code KeyCod
 		rt.requestFrame()
 		return false
 	}
-	if s := rt.states[rt.focused]; s != nil && s.flags&flagMenuButton != 0 && s.flags&flagDisabled == 0 && !rt.claimedBy(k, false) &&
+	if s := rt.states[rt.focused]; s != nil && s.flags&flagMenuButton != 0 && s.flags&flagDisabled == 0 && !rt.claimedAround(k, false, true) &&
 		(mods == 0 && (key == KeyEnter || key == KeySpace || key == KeyDown || key == KeyUp) || mods == Alt && key == KeyDown) {
 		rt.focusVisible = true
 		if key == KeyUp {
@@ -1219,12 +1291,19 @@ func (rt *engine) keyDownPhysical(mods Modifiers, key, physical Key, code KeyCod
 		// A focused button takes them before the window's shortcuts,
 		// such as a dialog's default button; a toggle takes Space before
 		// them, and Enter after. A link takes Enter alone, as in a web
-		// page: Space scrolls as it does elsewhere.
+		// page: Space scrolls as it does elsewhere. Enter clicks as it
+		// goes down, and again as it repeats; Space presses the button
+		// (Pressed) and clicks it as it goes up, as a browser's, GTK's
+		// and Windows' buttons do, once however long it is held.
 		s := rt.states[rt.focused]
 		window := s != nil && key == KeyEnter && s.flags&flagToggle != 0
-		if s != nil && !rt.claimedBy(k, window) && s.flags&flagClickable != 0 && s.flags&flagDisabled == 0 &&
+		if s != nil && !rt.claimedAround(k, window, true) && s.flags&flagClickable != 0 && s.flags&flagDisabled == 0 &&
 			(key == KeyEnter || s.role != RoleLink) {
-			s.click(0)
+			if key == KeySpace {
+				rt.spacePressed = s.id
+			} else {
+				s.click(0)
+			}
 			rt.focusVisible = true
 			rt.requestFrame()
 			return false
@@ -1237,10 +1316,29 @@ func (rt *engine) keyDownPhysical(mods Modifiers, key, physical Key, code KeyCod
 	}
 	rt.keys = append(rt.keys, k)
 	rt.requestFrame()
-	// The keys that go back, which a shortcut takes in the next frame:
-	// the system leaves them alone then, as Android's back then goes back
-	// in the app rather than out of it.
-	return (key == KeyBack || key == KeyEscape) && mods == 0 && rt.claimed(k)
+	// The keys that go back, which a shortcut or the overlay on top (a
+	// dialog, a menu) takes in the next frame: the system leaves them alone
+	// then, as Android's back then goes back in the app rather than out of it.
+	if (key == KeyBack || key == KeyEscape) && mods == 0 {
+		_, found := routeKey(rt.regs, rt.focusChain(), k)
+		return found
+	}
+	return false
+}
+
+// spaceReleased clicks the button Space held down, as Space goes up,
+// unless the focus left it or it was disabled meanwhile, which a
+// browser's button does not click either.
+func (rt *engine) spaceReleased() {
+	id := rt.spacePressed
+	if id == 0 {
+		return
+	}
+	rt.spacePressed = 0
+	rt.requestFrame()
+	if s := rt.states[id]; s != nil && id == rt.focused && s.flags&flagClickable != 0 && s.flags&flagDisabled == 0 {
+		s.click(0)
+	}
 }
 
 // typePause is how long after a letter typed to choose a row the next
@@ -1339,6 +1437,7 @@ func (rt *engine) routeKeys() {
 		return
 	}
 	chain := rt.focusChain()
+	wentBack := false
 	route := func(k keyEvent, retried bool) bool {
 		r := shortcutReg{mods: k.mods, key: k.key, retried: retried, repeat: k.repeat}
 		if target, found := routeKey(rt.regs, chain, k); found {
@@ -1347,6 +1446,7 @@ func (rt *engine) routeKeys() {
 			}
 			r.id = target
 			rt.delivered = append(rt.delivered, r)
+			wentBack = wentBack || goesBack(r)
 		} else {
 			rt.unrouted = append(rt.unrouted, r)
 		}
@@ -1368,6 +1468,17 @@ func (rt *engine) routeKeys() {
 	}
 	rt.retried = rt.retried[:0]
 	rt.keys = append(rt.keys[:0], later...)
+	if wentBack {
+		// A press that goes back goes back once: Android's back comes as
+		// Escape and the Back key at once, and what the one taken shows,
+		// as the page a Router went back to, takes neither.
+		rt.unrouted = slices.DeleteFunc(rt.unrouted, goesBack)
+	}
+}
+
+// goesBack reports whether r is of a key that goes back, Escape or Back.
+func goesBack(r shortcutReg) bool {
+	return r.mods == 0 && (r.key == KeyEscape || r.key == KeyBack)
 }
 
 // routeKey returns the element that takes key k by shortcuts regs, the
@@ -1426,7 +1537,24 @@ func (rt *engine) settleKeys() {
 // shortcut registers that element id (0 for the window) handles mods+key
 // and reports whether such a key was delivered to it.
 func (rt *engine) shortcut(id uint64, mods Modifiers, key Key) bool {
-	rt.nextRegs = append(rt.nextRegs, shortcutReg{id: id, mods: mods, key: key})
+	return rt.register(shortcutReg{id: id, mods: mods, key: key})
+}
+
+// yieldingShortcut is Shortcut for a key the element takes only where a
+// control inside it, holding the focus, does nothing with it: a button
+// there clicks on it instead, as a list's Enter submitting the row
+// chosen leaves a button in a row clicking on Enter.
+func (e *node) yieldingShortcut(mods Modifiers, key Key) bool {
+	if e.disabled() {
+		return false
+	}
+	return e.c.rt.register(shortcutReg{id: e.id, mods: mods, key: key, yields: true})
+}
+
+// register registers r and reports whether its key was delivered to it.
+func (rt *engine) register(r shortcutReg) bool {
+	id, mods, key := r.id, r.mods, r.key
+	rt.nextRegs = append(rt.nextRegs, r)
 	for i, d := range rt.delivered {
 		if d.id == id && d.mods == mods && d.key == key {
 			rt.delivered = append(rt.delivered[:i], rt.delivered[i+1:]...)
@@ -1449,8 +1577,8 @@ func (rt *engine) editEvent(ev editEvent) bool {
 		}
 		rt.observeFocus(InputEvent{Kind: kind, Text: ev.text, Caret: ev.caret})
 	}
-	if s := rt.states[rt.focused]; s != nil && s.textClient != nil && rt.windowFocus() && s.flags&flagDisabled == 0 && (s.editor == nil || !s.editor.readOnly) {
-		if ev.kind == editInsert || ev.kind == editCompose {
+	if s := rt.states[rt.focused]; s != nil && s.textClient != nil && s.flags&flagDisabled == 0 && (s.editor == nil || !s.editor.readOnly) {
+		if ev.kind == editInsert || (ev.kind == editCompose && rt.windowFocus()) {
 			var r *TextInputRange
 			if ev.replace {
 				v := TextInputRange{Start: ev.from, End: ev.to}
@@ -1465,7 +1593,13 @@ func (rt *engine) editEvent(ev editEvent) bool {
 			return true
 		}
 	}
-	if h := rt.focusHandler(); h != nil && h.editor == nil {
+	h := rt.focusHandler()
+	if h == nil && ev.kind == editInsert {
+		if s := rt.states[rt.focused]; s != nil && s.editor == nil && s.input != nil && s.takesText && s.flags&flagDisabled == 0 {
+			h = s
+		}
+	}
+	if h != nil && h.editor == nil {
 		kind := map[editKind]InputKind{editInsert: InputText, editCompose: InputCompose, editCommand: InputCommand}[ev.kind]
 		handled := kind != 0 && rt.deliver(h, InputEvent{Kind: kind, Text: ev.text, Caret: ev.caret})
 		if !handled && kind == InputCommand && ev.text == "pasteAndMatchStyle" {
@@ -1486,6 +1620,10 @@ func (rt *engine) editEvent(ev editEvent) bool {
 	}
 	// Selectable text takes the menus' commands, as Copy, not text.
 	if s.flags&flagEditable == 0 && (s.flags&flagSelectable == 0 || ev.kind != editCommand) {
+		rt.commandKey(ev, nil)
+		return false
+	}
+	if ev.kind == editCommand && ev.text == "copy" && rt.copiesNothing(s) {
 		rt.commandKey(ev, nil)
 		return false
 	}
@@ -1538,10 +1676,21 @@ func (rt *engine) commandEnabled(name string) bool {
 	if s == nil || s.editor == nil || s.flags&(flagEditable|flagSelectable) == 0 {
 		return rt.commandShortcut(name)
 	}
-	if k, ok := commandKeys[name]; ok && s.editor.readOnly && !s.editor.wants(k) {
+	if k, ok := commandKeys[name]; ok && s.editor.readOnly && !s.editor.wants(k) || name == "copy" && rt.copiesNothing(s) {
 		return rt.commandShortcut(name)
 	}
 	return rt.editCommandOn(s, name)
+}
+
+// copiesNothing reports whether Copy would copy nothing from the
+// selectable text s, which nothing is selected in, as after a click that
+// leaves a caret alone: Copy and its key then go to the shortcuts of the
+// key, as they do where the focus takes no text, for a window's Cmd+C to
+// copy what was chosen otherwise, as rows of a list. A text input keeps
+// them.
+func (rt *engine) copiesNothing(s *state) bool {
+	return s.editor != nil && s.flags&flagEditable == 0 && s.flags&flagSelectable != 0 && s.flags&flagDisabled == 0 &&
+		!rt.editCommandOn(s, "copy")
 }
 
 // commandShortcut reports whether commandKey would have a shortcut take
@@ -1573,7 +1722,7 @@ func (rt *engine) updateTextInput() {
 			r := transformRect(s.world, Rect{X: s.x, Y: s.y, W: 1, H: s.h})
 			t.Caret = rt.toWindow(platform.RectF{X: float64(r.X), Y: float64(r.Y), W: float64(r.W), H: float64(r.H)})
 		}
-	} else if s != nil && s.editor == nil && s.input != nil && s.takesText && rt.windowFocus() {
+	} else if s != nil && s.editor == nil && s.input != nil && s.takesText && s.flags&flagDisabled == 0 && rt.windowFocus() {
 		// An element taking text itself: no text around the caret.
 		t.Active, t.NoInputMethod = true, s.noIME
 		r := transformRect(s.world, Rect{s.x + s.caret.X, s.y + s.caret.Y, s.caret.W, s.caret.H})
@@ -1758,7 +1907,8 @@ func (rt *engine) pressMove(x0, y0, x1, y1 float32) {
 }
 
 // Pressed reports whether the element is being pressed with the pointer's
-// primary button, unless it is disabled. A press of another button, as a
+// primary button, or, focused, held down with Space, which clicks it as
+// it goes up, unless it is disabled. A press of another button, as a
 // right-click's, is no press here, as CSS's :active and drags on the web
 // have it: PressedButton tells which button presses the element.
 func (e *node) Pressed() bool {
@@ -1772,6 +1922,10 @@ func (e *node) Pressed() bool {
 		e.flags |= flagClickable | flagHover
 	}
 	if rt.insp.isForced(e.id, forceActive) && !e.disabled() {
+		return true
+	}
+	if rt.spacePressed == e.id && rt.focused == e.id && !e.disabled() {
+		// Space holds the focused button down, until it goes up.
 		return true
 	}
 	x, y := s.pointer(rt)
@@ -1837,8 +1991,10 @@ func (e *node) Focused() bool {
 	if e.hasState() && e.c.rt.insp.isForced(e.id, forceFocus|forceFocusVisible) {
 		return true
 	}
-	if e != nil && e.focusTo != nil {
-		return e.focusTo.Focused()
+	if e != nil {
+		if f := e.resolve(e.focusTo); f != nil {
+			return f.Focused()
+		}
 	}
 	return e.hasState() && e.c.rt.focused == e.id && e.c.rt.windowFocus()
 }
@@ -1860,7 +2016,7 @@ func (e *node) FocusWithin() bool {
 	}
 	rt := e.c.rt
 	rt.withinRead = true
-	if rt.insp.isForced(e.id, forceFocusWithin) {
+	if rt.insp.isForced(e.id, forceFocusWithin) || e.Focused() {
 		return true
 	}
 	for s := rt.states[rt.focused]; s != nil; s = rt.states[s.parent] {
@@ -1877,10 +2033,11 @@ func (e *node) FocusWithin() bool {
 // Focus gives the element the keyboard focus. Called in every frame, it
 // keeps it there; AutoFocus gives it once. A field around an input, as
 // SearchField's, gives it to its input, where typing goes. When the focus
-// moves to it, it scrolls the containers around it as little as shows it,
-// as Tab does and the web's focus() does; ScrollIntoView lines it up
-// otherwise. While a pointer button is held it scrolls nothing: what a
-// press focuses, as the line a grip moves, is under the pointer.
+// moves to it, it scrolls the containers around it as little as shows it
+// with room for its focus ring, as Tab does and the web's focus() does;
+// ScrollIntoView lines it up otherwise. While a pointer button is held it
+// scrolls nothing: what a press focuses, as the line a grip moves, is
+// under the pointer.
 //
 // Its options, as the web's focus() options, keep the scroll where the
 // user left it: the focus returned to a cell of a grid when a dialog
@@ -1913,9 +2070,11 @@ type FocusOptions struct {
 // control focuses it where the user scrolled it, as on the web, and so does
 // the focus a page or a transition gives back.
 func (e *node) focus(reveal bool) {
-	if e != nil && e.focusTo != nil {
-		e.focusTo.focus(reveal)
-		return
+	if e != nil {
+		if f := e.resolve(e.focusTo); f != nil {
+			f.focus(reveal)
+			return
+		}
 	}
 	if !e.hasState() {
 		return
@@ -1932,10 +2091,14 @@ func (e *node) focus(reveal bool) {
 }
 
 // AutoFocus gives the element the keyboard focus in the frame it appears,
-// as the first field of a dialog.
-func (e *node) AutoFocus() *node {
+// as the first field of a dialog. Its options, as Focus's, keep the scroll
+// where the user left it with PreventScroll.
+func (e *node) AutoFocus(options ...FocusOptions) *node {
+	if len(options) > 1 {
+		panic("ui: AutoFocus takes at most one FocusOptions")
+	}
 	if e.hasState() && e.st.born == e.c.rt.frame {
-		e.Focus()
+		e.Focus(options...)
 	}
 	return e
 }

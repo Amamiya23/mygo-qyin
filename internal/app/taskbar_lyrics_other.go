@@ -9,3 +9,4 @@ func placeTaskbarLyricsCover(w *mygo.Window, p taskbarLyricsPlacement) error { r
 func startTaskbarLyricsMonitor(deliver func(taskbarLyricsPlacement)) func()   { return func() {} }
 func placeTaskbarLyricsWindow(w *mygo.Window, p taskbarLyricsPlacement) error { return nil }
 func detachTaskbarLyricsWindow(w *mygo.Window)                                {}
+func taskbarUsesDarkTheme() bool                                              { return true }

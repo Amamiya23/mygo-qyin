@@ -43,7 +43,10 @@ func (a *app) homePage(c *ui.Context) {
 	}
 	now := c.Now()
 	top, bottom := a.insets(c)
-	ui.Scroll(c.Key("home")).TrackScroll(&a.pageState().scroll).Grow(1).Padding(top+pageGap, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
+	state := &a.pageState().scroll
+	scroll := ui.Scroll(c.Key("home")).TrackScroll(state).Grow(1).Padding(top+pageGap, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0)
+	allowHover := scrollHoverAllowed(c, scroll, state.Y)
+	scroll.Children(func() {
 		a.startMark(c)
 		defer a.endMark(c)
 		hello := greeting(now)
@@ -68,8 +71,8 @@ func (a *app) homePage(c *ui.Context) {
 			a.homeSkeleton(c, a.pageShimmer(c))
 			return
 		}
-		a.dailyCard(c, now)
-		a.songShelfSection(c.Key("song-shelves"), 0, 1)
+		a.dailyCard(c, now, allowHover)
+		a.songShelfSection(c.Key("song-shelves"), 0, 1, allowHover)
 
 		if len(a.recPlaylists) > 0 {
 			a.section(c, "今日为你推荐")
@@ -80,7 +83,7 @@ func (a *app) homePage(c *ui.Context) {
 			})
 		}
 
-		a.songShelfSection(c.Key("more-song-shelves"), 1, 3)
+		a.songShelfSection(c.Key("more-song-shelves"), 1, 3, allowHover)
 
 		ui.Row(c).Margin(34, 0, 14, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "精选歌单").FontSize(19).FontWeight(700).LetterSpacing(-0.3).Grow(1)
@@ -373,8 +376,10 @@ func (a *app) trackRowsWithKey(c *ui.Context, key any, state *listScrollState, t
 	// scrolled away from its start or end has content under the bars.
 	a.underTop, a.underBottom = true, true
 	rows := len(tracks) + 1 + len(footer)
-	ui.List(c.Key(key), &state.ListState, rows).TrackScroll(&state.scroll).Grow(1).
-		Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0).
+	list := ui.List(c.Key(key), &state.ListState, rows).TrackScroll(&state.scroll)
+	allowHover := scrollHoverAllowed(c, list, state.scroll.Y)
+	glide := hoverGlide(c, list, quietHoverTint(p), 10, listHoverGlideDuration, top, bottom)
+	list.Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0).
 		Rows(func(item ui.ListRow) {
 			c := item.Context
 			i := item.Index
@@ -404,31 +409,27 @@ func (a *app) trackRowsWithKey(c *ui.Context, key any, state *listScrollState, t
 			if r := row.Bounds(); current >= 0 && !measured && r.H > 0 {
 				currentTop, measured = r.Y+float32(current-i)*trackRowHeight, true
 			}
-			hovered := row.Hovered()
-			bg := ui.Transparent
-			switch {
-			case playing && row.Pressed():
-				bg = radixGreen(p.dark, 5)
-			case playing && hovered:
-				bg = radixGreen(p.dark, 4)
-			case playing:
-				bg = radixGreen(p.dark, 3)
-			case hovered:
-				bg = p.hover
-			}
-			row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond}))
+			hovered := allowHover && row.Hovered()
+			glide.background(row, p, playing, hovered)
+			revealed := rowHoverReveal(c, row, hovered)
 			if !tr.Playable() {
 				row.Opacity(0.42)
 			}
 			row.Children(func() {
-				ui.Box(c).Width(26).Center().Children(func() {
-					switch {
-					case playing:
+				slot := ui.Box(c).Size(26, 20).Center()
+				playAlpha := slot.AnimateTo("play-icon", b2f(!playing && revealed && tr.Playable()), ui.Animation{Duration: rowHoverFadeDuration})
+				slot.Children(func() {
+					if playing {
 						a.nowPlayingBars(c, p.accent)
-					case hovered && tr.Playable():
-						ui.Icon(c, iconPlay).Size(13, 13).TextColor(p.text)
-					default:
-						ui.Textf(c, "%d", i+1).FontSize(13).FontFeatures("tnum").TextColor(p.faint)
+						return
+					}
+					if 1-playAlpha > 0.01 {
+						ui.Textf(c, "%d", i+1).FontSize(13).FontFeatures("tnum").TextColor(p.faint).Opacity(1 - playAlpha)
+					}
+					if playAlpha > 0.01 {
+						ui.Box(c).Absolute().Fill().Center().Opacity(playAlpha).PassThrough().Children(func() {
+							ui.Icon(c, iconPlay).Size(13, 13).TextColor(p.text)
+						})
 					}
 				})
 				if covers {
@@ -437,7 +438,7 @@ func (a *app) trackRowsWithKey(c *ui.Context, key any, state *listScrollState, t
 				ui.Column(c).Grow(3).Basis(0).MinWidth(0).Gap(3).Children(func() {
 					name := p.text
 					if playing {
-						name = p.accent
+						name = radixGreen(p.dark, 11)
 					}
 					spans := []ui.Span{{Text: tr.Name, Weight: 500, Color: name}}
 					if len(tr.Alias) > 0 {
@@ -464,12 +465,7 @@ func (a *app) trackRowsWithKey(c *ui.Context, key any, state *listScrollState, t
 						}
 					})
 				}
-				// A liked song's heart shows; the others' as the pointer is on them.
-				ui.Box(c).Size(32, 32).Center().Children(func() {
-					if a.liked[tr.ID] || hovered {
-						a.likeButton(c.Key("like"), tr, 15, p.muted)
-					}
-				})
+				a.rowLikeButton(c, tr, 15, p.muted, revealed)
 				ui.Text(c, clock(tr.Length())).FontSize(12.5).FontFeatures("tnum").TextColor(p.faint).Width(44).TextAlign(ui.End)
 			})
 			if row.Clicked() && tr.Playable() {

@@ -146,7 +146,7 @@ func TestLikeEpisodeRow(t *testing.T) {
 	}
 	r, _ := tt.Find(a.podcasts[5].programs[2].Name)
 	tt.Move(r.X+r.W/2, r.Y+r.H/2)
-	tt.Frame()
+	tt.Advance(rowHoverRevealDelay + 10*time.Millisecond)
 	if err := tt.Click("喜欢"); err != nil {
 		t.Fatal(err)
 	}

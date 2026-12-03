@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -52,7 +53,7 @@ type sessionWriter struct {
 	mu      sync.Mutex
 	pending *sessionSave
 	done    chan struct{}
-	saved   string
+	saved   [sha256.Size]byte // digest of the last saved JSON
 }
 
 func (w *sessionWriter) submit(path string, s player.Session) <-chan struct{} {
@@ -89,14 +90,18 @@ func (w *sessionWriter) run() {
 		w.mu.Unlock()
 
 		b, err := json.Marshal(job.state)
-		if err != nil || string(b) == saved {
+		if err != nil {
+			continue
+		}
+		digest := sha256.Sum256(b)
+		if digest == saved {
 			continue
 		}
 		if os.WriteFile(job.path+".part", b, 0o600) != nil || os.Rename(job.path+".part", job.path) != nil {
 			continue
 		}
 		w.mu.Lock()
-		w.saved = string(b)
+		w.saved = digest
 		w.mu.Unlock()
 	}
 }
@@ -146,8 +151,9 @@ func (a *app) restoreSession() {
 	if json.Unmarshal(b, &s) != nil {
 		return
 	}
+	digest := sha256.Sum256(b)
 	a.sessionWrites.mu.Lock()
-	a.sessionWrites.saved = string(b)
+	a.sessionWrites.saved = digest
 	a.sessionWrites.mu.Unlock()
 	qqmusic.RememberTracks(s.Queue)
 	a.pl.Restore(s)

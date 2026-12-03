@@ -117,7 +117,7 @@ func TestSettingsNavigationRestoresScroll(t *testing.T) {
 	tt.Frame()
 	tt.Scroll(1000, 550, 0, 500)
 	tt.Frame()
-	control, controlAt := visibleNavigationItem(t, tt, []string{"更改缓存目录", "选择进度条特效", "烟雾背景"})
+	control, controlAt := visibleNavigationItem(t, tt, []string{"更改缓存目录", "选择进度条特效", "选择动态背景"})
 	for range 2 {
 		tt.Key(0, ui.KeyBack)
 		tt.Frame()
@@ -167,6 +167,34 @@ func TestSettingsPageSpaceTogglesControl(t *testing.T) {
 	}
 }
 
+// Clicking feedback in either settings host opens the repository's Issues page.
+func TestSettingsFeedbackOpensIssues(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.route = route{page: pageSettings}
+	for _, host := range []struct {
+		name  string
+		view  func(*ui.Context)
+		width int
+	}{
+		{"main page", a.view, 1180},
+		{"settings window", a.settingsView, 560},
+	} {
+		t.Run(host.name, func(t *testing.T) {
+			tt := ui.NewTester(host.view, host.width, 720)
+			tt.Frame()
+			tt.Scroll(float32(host.width)/2, 550, 0, 2000)
+			tt.Frame()
+			if err := tt.Click("打开问题反馈"); err != nil {
+				t.Fatal(err)
+			}
+			if urls := tt.OpenedURLs(); len(urls) != 1 || urls[0] != "https://github.com/Amamiya23/mygo-qyin/issues" {
+				t.Fatalf("opened URLs = %v", urls)
+			}
+		})
+	}
+}
+
 // The directory picker must be attached to whichever window hosts settings.
 func TestCacheDirectoryPickerHost(t *testing.T) {
 	picker := pickCacheDirectory
@@ -195,14 +223,11 @@ func TestSettingsPageFrames(t *testing.T) {
 	if dir == "" {
 		t.Skip()
 	}
-	checks, downloads, checked := true, false, 0
-	defer fakeUpdater(&checks, &downloads, &checked)()
 	for _, dark := range []bool{false, true} {
 		for _, width := range []int{880, 1180, 1600} {
 			a := newTestApp()
 			a.settings = defaultSettings()
 			a.tray = &mygo.Tray{}
-			a.updates = true
 			a.pl.Cue([]qqmusic.Track{{ID: 1, Name: "宝船", Artists: []qqmusic.Artist{{Name: "DOUDOU"}}, Duration: 200000}})
 			a.open(route{page: pageSettings})
 			tt := ui.NewTester(a.view, width, 780)

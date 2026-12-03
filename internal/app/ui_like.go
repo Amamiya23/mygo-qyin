@@ -451,6 +451,23 @@ func (a *app) programLikesAnswered(uid int64, asked []int64, liked map[int64]boo
 	}
 }
 
+// rowLikeButton keeps the liked heart visible and fades in the others on dwell.
+func (a *app) rowLikeButton(c *ui.Context, tr *qqmusic.Track, size float32, color ui.Color, revealed bool) {
+	slot := ui.Box(c).Size(32, 32).Center()
+	liked := a.isLiked(tr)
+	alpha := slot.AnimateTo("heart-reveal", b2f(revealed || liked), ui.Animation{Duration: rowHoverFadeDuration})
+	if liked {
+		alpha = 1
+	}
+	if liked || revealed || alpha > 0.01 {
+		slot.Children(func() {
+			ui.Box(c).Center().Opacity(alpha).IgnoreInput(!liked && !revealed).Children(func() {
+				a.likeButton(c.Key("like"), tr, size, color)
+			})
+		})
+	}
+}
+
 // likeButton is a heart that likes tr: filled in red once liked. Liking
 // pops it in on a spring while a ring swells around it and confetti flies
 // out; unliking lets it give a little.

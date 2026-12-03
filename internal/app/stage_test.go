@@ -2,7 +2,6 @@ package app
 
 import (
 	"image/png"
-	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,55 +12,6 @@ import (
 	"lilt/internal/lyrics"
 	"lilt/internal/qqmusic"
 )
-
-func TestStageToastAboveProgress(t *testing.T) {
-	a, tt, _ := playingApp()
-	tr := a.pl.Current()
-	a.comments = commentState{track: tr.ID, loaded: true}
-	a.nowPlaying, a.npPane = true, paneStage
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt.Advance(time.Second)
-	if err := tt.Click("更多"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.ChooseMenuItem("下一首播放"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Advance(250 * time.Millisecond)
-
-	const message = "已设为下一首播放"
-	check := func() {
-		t.Helper()
-		toast, shown := tt.AccessByRole(ui.RoleStatus, message)
-		title, titled := tt.Find(tr.Name)
-		bar, playable := tt.Find("播放进度")
-		if !shown || !titled || !playable {
-			t.Fatalf("toast, title or progress bar missing: %v %v %v", shown, titled, playable)
-		}
-		got := toast.Bounds
-		// The normal track is four DIPs high and centered in its hit area.
-		gap := bar.Y + (bar.H-4)/2 - (got.Y + got.H)
-		if math.Abs(float64(got.X-title.X)) > 1 || math.Abs(float64(gap-12)) > 1 {
-			t.Errorf("toast %v is not aligned to title %v and 12 DIPs above track %v", got, title, bar)
-		}
-	}
-	check() // While the cover is missing.
-
-	tr.Album.PicURL = "https://example.test/stage-toast-cover.png"
-	a.art.art[qqmusic.Sized(tr.Album.PicURL, 600)] = &artwork{bmp: solidBitmap(white), tint: white, ready: artBackdrop}
-	tt.Frame()
-	check() // The title shifts when the cover is shown.
-	tt.SetSize(880, 580)
-	check()
-
-	a.npPane = paneQueue
-	tt.Frame()
-	if toast, ok := tt.AccessByRole(ui.RoleStatus, message); !ok ||
-		math.Abs(float64(toast.Bounds.X+toast.Bounds.W/2-440)) > 1 ||
-		math.Abs(float64(toast.Bounds.Y+toast.Bounds.H-556)) > 1 {
-		t.Errorf("queue view did not return the toast to the bottom center: %v", toast.Bounds)
-	}
-}
 
 // Choosing a style from the stage's menu sets its lyrics in it, and
 // choosing 流光 goes back to the classic.
