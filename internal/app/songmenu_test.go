@@ -404,6 +404,10 @@ func TestLocateCurrentTrack(t *testing.T) {
 			} else if inListView {
 				t.Fatal("current track was already in view")
 			}
+			for range 25 {
+				tt.Advance(16 * time.Millisecond)
+				tt.Frame()
+			}
 			if tc.name == "playing below" {
 				saveTrackLocateFrame(t, tt, "track-locate-before.png")
 			}

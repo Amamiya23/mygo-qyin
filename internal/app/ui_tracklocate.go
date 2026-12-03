@@ -3,6 +3,7 @@ package app
 import (
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -46,20 +47,50 @@ func (a *app) locateTrackButton(c *ui.Context, state *listScrollState, current *
 	}
 
 	p := a.pal
+	up := currentTop+trackRowHeight <= viewTop
+	tip := "定位当前歌曲"
+	if up {
+		tip = "定位上方的当前歌曲"
+	} else if currentTop >= viewBottom {
+		tip = "定位下方的当前歌曲"
+	}
+	motion := ui.Animation{Duration: 140 * time.Millisecond}
+	in := &ui.Motion{Y: 6, Scale: 0.92}
+
+	shadow := radixInk.Alpha(0.10)
+	bg := radixSage(false, 1).Alpha(0.86)
+	border := radixSage(false, 6).Alpha(0.85)
+	if p.dark {
+		shadow = radixBlack(5)
+		bg = radixSage(true, 2).Alpha(0.86)
+		border = radixSage(true, 6).Alpha(0.85)
+	}
+
 	b := ui.ButtonBase(c.Key("locate-track")).Absolute().Right(20).Bottom(bottom+20).
-		Size(32, 32).Radius(999).Center().Label("定位当前歌曲").Tooltip("定位当前歌曲").
-		TextColor(radixGreen(p.dark, 11)).Shadow(0, 3, 12, 0, p.cardShade.Alpha(0.65))
-	bg := radixSage(p.dark, 1).Alpha(0.88)
-	border := radixGreen(p.dark, 6).Alpha(0.55)
+		Size(36, 36).Radius(999).Center().FocusRing(false).
+		Label("定位当前歌曲").Tooltip(tip).
+		TextColor(radixGreen(p.dark, 11)).
+		Material(glass.Blur{Radius: 14}).
+		Shadow(0, 4, 14, -2, shadow).
+		Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: in, Exit: in})
 	if b.Pressed() {
-		bg = radixGreen(p.dark, 4)
-		border = radixGreen(p.dark, 6)
-	} else if b.Hovered() {
-		bg = radixGreen(p.dark, 3).Alpha(0.96)
+		if p.dark {
+			bg = radixGreen(true, 4).Alpha(0.94)
+		} else {
+			bg = radixGreen(false, 3).Alpha(0.94)
+		}
+		border = radixGreen(p.dark, 7).Alpha(0.85)
+	} else if b.Hovered() || b.FocusVisible() {
+		if p.dark {
+			bg = radixGreen(true, 3).Alpha(0.90)
+		} else {
+			bg = radixGreen(false, 2).Alpha(0.94)
+		}
 		border = radixGreen(p.dark, 6).Alpha(0.85)
 	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-	b.Border(1, b.AnimateColor("border", border, ui.Animation{Duration: 120 * time.Millisecond}))
+	fill := b.AnimateColor("bg", bg, motion)
+	b.Draw(func(p *ui.Painter, r ui.Rect) { p.Fill(r, fill, r.H/2) })
+	b.Border(1, b.AnimateColor("border", border, motion))
 	pose := ui.Pose{}
 	if b.Pressed() {
 		pose.Scale = 0.94
