@@ -299,12 +299,20 @@ func (a *app) transcribe(program int64, from, until time.Duration) {
 		}
 		src, err := openAudio()
 		if err != nil {
-			a.post(func() { a.captionDone(w, err, ctx.Err() != nil) })
+			a.post(func() {
+				if a.captions.work == w {
+					a.captions.work = nil
+				}
+			})
 			return
 		}
 		defer src.Close()
 		if err := src.SetPosition(int64(from.Seconds() * float64(src.SampleRate()))); err != nil {
-			a.post(func() { a.captionDone(w, err, ctx.Err() != nil) })
+			a.post(func() {
+				if a.captions.work == w {
+					a.captions.work = nil
+				}
+			})
 			return
 		}
 		recognizer.Lock()
@@ -333,7 +341,7 @@ func (a *app) captionSaid(w *captionWork, s speech.Segment) {
 		return
 	}
 	prev := cs.tr.Segments
-	appendOnly := len(prev) == 0 || s.Start >= prev[len(prev)-1].End
+	appendOnly := len(prev) == 0 || (s.Start >= prev[len(prev)-1].End && s.Start > prev[len(prev)-1].Start)
 	next := addSegment(prev, s)
 	cs.tr.Segments = next
 	if appendOnly && len(next) == len(prev)+1 {
