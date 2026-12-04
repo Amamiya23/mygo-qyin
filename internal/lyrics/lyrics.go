@@ -111,10 +111,11 @@ func parseYRC(yrc string) []Line {
 			}
 			l.Words = append(l.Words, word)
 		}
+		var textBuf strings.Builder
 		for _, w := range l.Words {
-			l.Text += w.Text
+			textBuf.WriteString(w.Text)
 		}
-		l.Text = strings.TrimSpace(l.Text)
+		l.Text = strings.TrimSpace(textBuf.String())
 		if l.Text != "" {
 			out = append(out, l)
 		}
@@ -151,22 +152,33 @@ func Build(lrc, translation, wordTimed string) []Line {
 	}
 	// Translations go to the line nearest their time: word-timed lines
 	// start a little off the timed lines the translation follows.
-	for _, t := range parseLRC(translation) {
-		if t.Text == "" {
-			continue
-		}
-		best, bestGap := -1, 1500*time.Millisecond
-		for i := range lines {
-			gap := lines[i].At - t.At
-			if gap < 0 {
-				gap = -gap
+	if len(lines) > 0 && translation != "" {
+		j := 0
+		for _, t := range parseLRC(translation) {
+			if t.Text == "" {
+				continue
 			}
-			if gap < bestGap {
-				best, bestGap = i, gap
+			for j < len(lines) && lines[j].At < t.At {
+				j++
 			}
-		}
-		if best >= 0 && lines[best].Translation == "" {
-			lines[best].Translation = t.Text
+			best, bestGap := -1, 1500*time.Millisecond
+			if j > 0 {
+				left := j - 1
+				for left > 0 && lines[left-1].At == lines[left].At {
+					left--
+				}
+				if gap := t.At - lines[left].At; gap < bestGap {
+					best, bestGap = left, gap
+				}
+			}
+			if j < len(lines) {
+				if gap := lines[j].At - t.At; gap < bestGap {
+					best, bestGap = j, gap
+				}
+			}
+			if best >= 0 && lines[best].Translation == "" {
+				lines[best].Translation = t.Text
+			}
 		}
 	}
 	return lines
