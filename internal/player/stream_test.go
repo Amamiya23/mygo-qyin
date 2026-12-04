@@ -3,6 +3,7 @@ package player
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -686,5 +687,82 @@ func TestFLACNegativeSeekAndEmptyCacheRejected(t *testing.T) {
 	if dl, _, ok := c.lookup(99, "exhigh"); ok {
 		dl.Close()
 		t.Fatal("cache lookup returned a 0-byte file")
+	}
+}
+
+func TestSharedStreamCancelsWaitWithoutAbortingDownload(t *testing.T) {
+	// 1. Stalled before header bytes arrive: canceling openSharedReserved unblocks and releases the ref without ending dl.
+	stalled := &download{size: 4096, cancel: func() {}, users: 1}
+	stalled.cond.L = &stalled.mu
+	defer stalled.Close()
+
+	if !stalled.share() {
+		t.Fatal("share failed")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	openErr := make(chan error, 1)
+	go func() {
+		_, err := openSharedReserved(ctx, stalled, 60_000)
+		openErr <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-openErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("openSharedReserved err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("openSharedReserved stayed blocked after ctx cancel")
+	}
+	stalled.mu.Lock()
+	users, done := stalled.users, stalled.done
+	stalled.mu.Unlock()
+	if users != 1 || done {
+		t.Fatalf("stalled download state after shared cancel: users=%d done=%v, want users=1 done=false", users, done)
+	}
+
+	// 2. Stalled mid-file on FLAC: canceling ctx unblocks SetPosition and Read without aborting the shared download.
+	flacBytes, err := os.ReadFile("testdata/seek.flac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial := &download{size: int64(len(flacBytes)), cancel: func() {}, users: 1}
+	partial.cond.L = &partial.mu
+	defer partial.Close()
+	// Provide header + initial audio bytes, leaving the tail undownloaded.
+	cut := min(len(flacBytes)/4, 16<<10)
+	partial.write(flacBytes[:cut])
+
+	if !partial.share() {
+		t.Fatal("share failed")
+	}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	s, err := openSharedReserved(ctx2, partial, 60_000)
+	if err != nil {
+		t.Fatalf("openSharedReserved on partial flac: %v", err)
+	}
+	defer s.Close()
+
+	seekErr := make(chan error, 1)
+	go func() {
+		// Seek into the undownloaded tail so SetPosition blocks waiting for future bytes.
+		seekErr <- s.SetPosition(s.Len() * 3 / 4)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel2()
+	select {
+	case err := <-seekErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("SetPosition err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("SetPosition stayed blocked after ctx cancel")
+	}
+	partial.mu.Lock()
+	done2 := partial.done
+	partial.mu.Unlock()
+	if done2 {
+		t.Fatal("canceling shared stream aborted the underlying download")
 	}
 }

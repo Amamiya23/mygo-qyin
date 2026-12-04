@@ -495,7 +495,8 @@ func (p *Player) OpenAudio() (Audio, error) {
 // ShareAudio reserves the current track's download immediately without
 // blocking on stream header I/O, returning an opener to call on a worker
 // goroutine and a release func to cancel if the opener is never called.
-func (p *Player) ShareAudio() (open func() (Audio, error), release func(), err error) {
+// Canceling ctx aborts waits in the shared stream without interrupting playback.
+func (p *Player) ShareAudio() (open func(context.Context) (Audio, error), release func(), err error) {
 	if p.stream == nil || p.track == nil {
 		return nil, nil, errors.New("player: nothing loaded")
 	}
@@ -506,11 +507,11 @@ func (p *Player) ShareAudio() (open func() (Audio, error), release func(), err e
 	duration := p.track.Duration
 	var once sync.Once
 	drop := func() { once.Do(dl.release) }
-	return func() (Audio, error) {
+	return func(ctx context.Context) (Audio, error) {
 		var opened Audio
 		var openErr error
 		once.Do(func() {
-			opened, openErr = openSharedReserved(dl, duration)
+			opened, openErr = openSharedReserved(ctx, dl, duration)
 		})
 		if opened == nil && openErr == nil {
 			return nil, errors.New("player: audio handle already consumed")

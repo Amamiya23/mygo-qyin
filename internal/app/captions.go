@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -42,6 +43,13 @@ type transcriber interface {
 var recognizer struct {
 	sync.Mutex
 	t transcriber
+}
+
+// transcriptWrites serializes disk writes and drops stale snapshots that finish out of order.
+var transcriptWrites struct {
+	mu      sync.Mutex
+	version atomic.Uint64
+	written map[string]uint64
 }
 
 // captionLead is how far ahead of the listener the transcription may be
@@ -99,7 +107,7 @@ func modelDir() (string, error) {
 	return filepath.Join(dir, "models"), nil
 }
 
-func transcriptPath(program int64) (string, error) {
+var transcriptPath = func(program int64) (string, error) {
 	dir, err := mygo.App.Path(mygo.PathCache)
 	if err != nil {
 		return "", err
@@ -297,7 +305,7 @@ func (a *app) transcribe(program int64, from, until time.Duration) {
 		if ctx.Err() != nil {
 			return
 		}
-		src, err := openAudio()
+		src, err := openAudio(ctx)
 		if err != nil {
 			a.post(func() {
 				if a.captions.work == w {
@@ -461,7 +469,13 @@ func (a *app) transcriptWrite() func() {
 	if err != nil {
 		return nil
 	}
+	ver := transcriptWrites.version.Add(1)
 	return func() {
+		transcriptWrites.mu.Lock()
+		defer transcriptWrites.mu.Unlock()
+		if ver <= transcriptWrites.written[path] {
+			return
+		}
 		dir := filepath.Dir(path)
 		if os.MkdirAll(dir, 0o755) != nil {
 			return
@@ -482,7 +496,12 @@ func (a *app) transcriptWrite() func() {
 		}
 		if os.Rename(tmpPath, path) != nil {
 			os.Remove(tmpPath)
+			return
 		}
+		if transcriptWrites.written == nil {
+			transcriptWrites.written = make(map[string]uint64)
+		}
+		transcriptWrites.written[path] = ver
 	}
 }
 

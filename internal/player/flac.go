@@ -3,6 +3,7 @@ package player
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"math"
@@ -19,6 +20,7 @@ import (
 // holds it, found by its header near where the bytes say it is.
 type flacStream struct {
 	dl      *download
+	ctx     context.Context
 	info    *meta.StreamInfo
 	start   int64 // the first frame's byte, after the metadata
 	r       *bufio.Reader
@@ -34,43 +36,69 @@ type flacStream struct {
 }
 
 func openFLACStream(dl *download, measure bool) (*flacStream, error) {
-	start, err := flacDataStart(dl)
+	return openFLACStreamCtx(nil, dl, measure)
+}
+
+func openFLACStreamCtx(ctx context.Context, dl *download, measure bool) (*flacStream, error) {
+	start, err := flacDataStartCtx(ctx, dl)
 	if err != nil {
 		return nil, err
 	}
-	from := id3Size(dl)
+	from, err := id3SizeCtx(ctx, dl)
+	if err != nil {
+		return nil, err
+	}
 	st, err := flac.New(bytes.NewReader(dl.peek(from, int(start-from))))
 	if err != nil {
 		return nil, err
 	}
-	s := &flacStream{dl: dl, info: st.Info, start: start, drop: dl.Close}
+	s := &flacStream{dl: dl, ctx: ctx, info: st.Info, start: start, drop: dl.Close}
 	if s.info.NChannels == 0 || s.info.SampleRate == 0 {
 		return nil, errors.New("flac: no stream info")
 	}
 	if measure {
 		s.spec = newSpectrum(int(s.info.SampleRate))
 	}
-	s.r = bufio.NewReaderSize(&downloadReader{d: dl, pos: start}, 64<<10)
+	s.r = bufio.NewReaderSize(&downloadReader{d: dl, pos: start, ctx: ctx}, 64<<10)
 	return s, nil
 }
 
 // flacDataStart returns where a FLAC file's first frame starts, after its
 // ID3 tag, if any, and its metadata blocks.
 func flacDataStart(dl *download) (int64, error) {
-	off := id3Size(dl)
-	if dl.waitFor(off+4) < off+4 || string(dl.peek(off, 4)) != "fLaC" {
+	return flacDataStartCtx(nil, dl)
+}
+
+func flacDataStartCtx(ctx context.Context, dl *download) (int64, error) {
+	off, err := id3SizeCtx(ctx, dl)
+	if err != nil {
+		return 0, err
+	}
+	n, err := dl.waitForCtx(ctx, off+4)
+	if err != nil {
+		return 0, err
+	}
+	if n < off+4 || string(dl.peek(off, 4)) != "fLaC" {
 		return 0, errors.New("flac: not a FLAC file")
 	}
 	off += 4
 	for {
-		if dl.waitFor(off+4) < off+4 {
+		n, err := dl.waitForCtx(ctx, off+4)
+		if err != nil {
+			return 0, err
+		}
+		if n < off+4 {
 			return 0, io.ErrUnexpectedEOF
 		}
 		h := dl.peek(off, 4)
 		last := h[0]&0x80 != 0
 		off += 4 + (int64(h[1])<<16 | int64(h[2])<<8 | int64(h[3]))
 		if last {
-			if dl.waitFor(off) < off {
+			n, err := dl.waitForCtx(ctx, off)
+			if err != nil {
+				return 0, err
+			}
+			if n < off {
 				return 0, io.ErrUnexpectedEOF
 			}
 			return off, nil
@@ -116,6 +144,9 @@ func (s *flacStream) Read(dst []float32) (int, error) {
 		}
 		f, err := s.parse(s.r, s.samples[:])
 		if err != nil {
+			if s.ctx != nil && s.ctx.Err() != nil {
+				return 0, s.ctx.Err()
+			}
 			if err == io.ErrUnexpectedEOF {
 				err = io.EOF
 			}
@@ -168,7 +199,11 @@ func (s *flacStream) SetPosition(target int64) error {
 	total := int64(s.info.NSamples)
 	size := s.dl.size
 	if size <= 0 {
-		size = s.dl.waitFor(math.MaxInt64)
+		var err error
+		size, err = s.dl.waitForCtx(s.ctx, math.MaxInt64)
+		if err != nil {
+			return err
+		}
 	}
 	// Probe before the estimated frame: scanning forwards from inside the
 	// target frame can find its successor, then miss every header before
@@ -183,6 +218,9 @@ func (s *flacStream) SetPosition(target int64) error {
 		guess := loOff + int64(float64(hiOff-loOff)*float64(target-lo)/float64(hi-lo)) - frameBytes
 		off, at, ok := s.frameAfter(max(guess, loOff+1), hiOff)
 		if !ok {
+			if s.ctx != nil && s.ctx.Err() != nil {
+				return s.ctx.Err()
+			}
 			break
 		}
 		if at > target {
@@ -191,10 +229,13 @@ func (s *flacStream) SetPosition(target int64) error {
 			loOff, lo = off, at
 		}
 	}
+	if s.ctx != nil && s.ctx.Err() != nil {
+		return s.ctx.Err()
+	}
 	if s.r == nil {
-		s.r = bufio.NewReaderSize(&downloadReader{d: s.dl, pos: loOff}, 64<<10)
+		s.r = bufio.NewReaderSize(&downloadReader{d: s.dl, pos: loOff, ctx: s.ctx}, 64<<10)
 	} else {
-		s.r.Reset(&downloadReader{d: s.dl, pos: loOff})
+		s.r.Reset(&downloadReader{d: s.dl, pos: loOff, ctx: s.ctx})
 	}
 	s.pos, s.skip, s.pend = target, target-lo, s.pend[:0]
 	s.spec.seek()
@@ -205,7 +246,7 @@ func (s *flacStream) SetPosition(target int64) error {
 // before end starts, and the frame of sound it starts with. Bytes that
 // only look like a frame's header within the audio fail its checksums.
 func (s *flacStream) frameAfter(off, end int64) (int64, int64, bool) {
-	w := window{dl: s.dl}
+	w := window{dl: s.dl, ctx: s.ctx}
 	for ; off+2 < end; off++ {
 		if !w.ensure(off + 2) {
 			return 0, 0, false
@@ -216,6 +257,9 @@ func (s *flacStream) frameAfter(off, end int64) (int64, int64, bool) {
 		}
 		if at, ok := s.frameAt(off); ok {
 			return off, at, true
+		}
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return 0, 0, false
 		}
 	}
 	return 0, 0, false
@@ -231,9 +275,9 @@ func (s *flacStream) frameAt(off int64) (at int64, ok bool) {
 		}
 	}()
 	if s.probe == nil {
-		s.probe = bufio.NewReaderSize(&downloadReader{d: s.dl, pos: off}, 16<<10)
+		s.probe = bufio.NewReaderSize(&downloadReader{d: s.dl, pos: off, ctx: s.ctx}, 16<<10)
 	} else {
-		s.probe.Reset(&downloadReader{d: s.dl, pos: off})
+		s.probe.Reset(&downloadReader{d: s.dl, pos: off, ctx: s.ctx})
 	}
 	f, err := s.parse(s.probe, s.samples[:])
 	if err != nil || f.Channels.Count() != int(s.info.NChannels) {

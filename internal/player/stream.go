@@ -289,6 +289,38 @@ func (d *download) waitFor(n int64) int64 {
 	return d.n
 }
 
+// waitForCtx waits until n bytes are in, the download ends, or ctx is canceled.
+func (d *download) waitForCtx(ctx context.Context, n int64) (int64, error) {
+	if ctx == nil {
+		return d.waitFor(n), nil
+	}
+	if err := ctx.Err(); err != nil {
+		d.mu.Lock()
+		got := d.n
+		d.mu.Unlock()
+		return got, err
+	}
+	d.mu.Lock()
+	if d.n < n && !d.done {
+		d.mu.Unlock()
+		stop := context.AfterFunc(ctx, func() {
+			d.mu.Lock()
+			d.cond.Broadcast()
+			d.mu.Unlock()
+		})
+		defer stop()
+		d.mu.Lock()
+	}
+	defer d.mu.Unlock()
+	for d.n < n && !d.done && ctx.Err() == nil {
+		d.cond.Wait()
+	}
+	if err := ctx.Err(); err != nil {
+		return d.n, err
+	}
+	return d.n, nil
+}
+
 // readAt reads into b what is in from off, as much as fits. Its caller
 // holds the lock.
 func (d *download) readAt(b []byte, off int64) (int, error) {
@@ -315,17 +347,22 @@ func (d *download) peek(off int64, n int) []byte {
 // byte without reading the file for each.
 type window struct {
 	dl   *download
+	ctx  context.Context
 	off  int64
 	have int64
 	b    []byte
 }
 
 func (w *window) ensure(end int64) bool {
+	if w.ctx != nil && w.ctx.Err() != nil {
+		return false
+	}
 	if end <= w.have {
 		return true
 	}
-	w.have = w.dl.waitFor(end)
-	return w.have >= end
+	var err error
+	w.have, err = w.dl.waitForCtx(w.ctx, end)
+	return err == nil && w.have >= end
 }
 
 // at returns up to n bytes from off, as far as they are in.
@@ -342,14 +379,35 @@ func (w *window) at(off int64, n int) []byte {
 type downloadReader struct {
 	d   *download
 	pos int64
+	ctx context.Context
 }
 
 func (r *downloadReader) Read(p []byte) (int, error) {
 	d := r.d
+	if r.ctx != nil {
+		if err := r.ctx.Err(); err != nil {
+			return 0, err
+		}
+	}
 	d.mu.Lock()
+	if d.n <= r.pos && !d.done && r.ctx != nil {
+		d.mu.Unlock()
+		stop := context.AfterFunc(r.ctx, func() {
+			d.mu.Lock()
+			d.cond.Broadcast()
+			d.mu.Unlock()
+		})
+		defer stop()
+		d.mu.Lock()
+	}
 	defer d.mu.Unlock()
-	for d.n <= r.pos && !d.done {
+	for d.n <= r.pos && !d.done && (r.ctx == nil || r.ctx.Err() == nil) {
 		d.cond.Wait()
+	}
+	if r.ctx != nil {
+		if err := r.ctx.Err(); err != nil {
+			return 0, err
+		}
 	}
 	if d.n <= r.pos {
 		if d.err != nil {
@@ -381,11 +439,22 @@ func openStream(dl *download, durationMs int64) (stream, error) {
 }
 
 func openStreamMeasured(dl *download, durationMs int64, measure bool) (stream, error) {
-	off := id3Size(dl)
-	if dl.waitFor(off+4) >= off+4 && string(dl.peek(off, 4)) == "fLaC" {
-		return openFLACStream(dl, measure)
+	return openStreamMeasuredCtx(nil, dl, durationMs, measure)
+}
+
+func openStreamMeasuredCtx(ctx context.Context, dl *download, durationMs int64, measure bool) (stream, error) {
+	off, err := id3SizeCtx(ctx, dl)
+	if err != nil {
+		return nil, err
 	}
-	return openMP3StreamMeasured(dl, durationMs, measure)
+	n, err := dl.waitForCtx(ctx, off+4)
+	if err != nil {
+		return nil, err
+	}
+	if n >= off+4 && string(dl.peek(off, 4)) == "fLaC" {
+		return openFLACStreamCtx(ctx, dl, measure)
+	}
+	return openMP3StreamMeasuredCtx(ctx, dl, durationMs, measure)
 }
 
 // openShared opens a second stream of what dl fetches, for decoding apart
@@ -395,11 +464,11 @@ func openShared(dl *download, durationMs int64) (stream, error) {
 	if !dl.share() {
 		return nil, errors.New("player: the song is gone")
 	}
-	return openSharedReserved(dl, durationMs)
+	return openSharedReserved(nil, dl, durationMs)
 }
 
-func openSharedReserved(dl *download, durationMs int64) (stream, error) {
-	s, err := openStreamMeasured(dl, durationMs, false)
+func openSharedReserved(ctx context.Context, dl *download, durationMs int64) (stream, error) {
+	s, err := openStreamMeasuredCtx(ctx, dl, durationMs, false)
 	if err != nil {
 		dl.release()
 		return nil, err
@@ -418,6 +487,7 @@ func openSharedReserved(dl *download, durationMs int64) (stream, error) {
 // It also measures the spectrum of what it decodes, for the visualizers.
 type mp3Stream struct {
 	dl      *download
+	ctx     context.Context
 	dec     *gomp3.Decoder
 	rate    int
 	frames  int64 // the song's length in frames, from its duration
@@ -431,18 +501,22 @@ type mp3Stream struct {
 }
 
 func openMP3Stream(dl *download, durationMs int64) (*mp3Stream, error) {
-	return openMP3StreamMeasured(dl, durationMs, true)
+	return openMP3StreamMeasuredCtx(nil, dl, durationMs, true)
 }
 
-func openMP3StreamMeasured(dl *download, durationMs int64, measure bool) (*mp3Stream, error) {
-	s := &mp3Stream{dl: dl, drop: dl.Close}
-	dec, err := gomp3.NewDecoder(bufio.NewReaderSize(&downloadReader{d: dl}, 64<<10))
+func openMP3StreamMeasuredCtx(ctx context.Context, dl *download, durationMs int64, measure bool) (*mp3Stream, error) {
+	s := &mp3Stream{dl: dl, ctx: ctx, drop: dl.Close}
+	dec, err := gomp3.NewDecoder(bufio.NewReaderSize(&downloadReader{d: dl, ctx: ctx}, 64<<10))
+	if err != nil {
+		return nil, err
+	}
+	start, err := id3SizeCtx(ctx, dl)
 	if err != nil {
 		return nil, err
 	}
 	s.dec, s.rate = dec, dec.SampleRate()
 	s.frames = durationMs * int64(s.rate) / 1000
-	s.start = id3Size(dl)
+	s.start = start
 	if measure {
 		s.spec = newSpectrum(s.rate)
 	}
@@ -451,13 +525,20 @@ func openMP3StreamMeasured(dl *download, durationMs int64, measure bool) (*mp3St
 
 // id3Size returns the length of the ID3v2 tag at the start of the file.
 func id3Size(dl *download) int64 {
-	dl.waitFor(10)
+	size, _ := id3SizeCtx(nil, dl)
+	return size
+}
+
+func id3SizeCtx(ctx context.Context, dl *download) (int64, error) {
+	if _, err := dl.waitForCtx(ctx, 10); err != nil {
+		return 0, err
+	}
 	b := dl.peek(0, 10)
 	if len(b) < 10 || string(b[:3]) != "ID3" {
-		return 0
+		return 0, nil
 	}
 	size := int64(b[6]&0x7f)<<21 | int64(b[7]&0x7f)<<14 | int64(b[8]&0x7f)<<7 | int64(b[9]&0x7f)
-	return 10 + size
+	return 10 + size, nil
 }
 
 func (s *mp3Stream) SampleRate() int { return s.rate }
@@ -475,6 +556,9 @@ func (s *mp3Stream) Read(dst []float32) (int, error) {
 		s.skip -= got
 		if err != nil {
 			s.skip = 0
+			if s.ctx != nil && s.ctx.Err() != nil {
+				return 0, s.ctx.Err()
+			}
 		}
 	}
 	got, err := io.ReadFull(s.dec, b)
@@ -488,6 +572,9 @@ func (s *mp3Stream) Read(dst []float32) (int, error) {
 	s.pos += frames
 	if samples > 0 {
 		return samples, nil
+	}
+	if s.ctx != nil && s.ctx.Err() != nil {
+		return 0, s.ctx.Err()
 	}
 	if err == io.ErrUnexpectedEOF || err == nil {
 		err = io.EOF
@@ -507,12 +594,19 @@ func (s *mp3Stream) SetPosition(frame int64) error {
 	if from := frame - preroll; from > 0 && s.frames > 0 {
 		size := s.dl.size
 		if size <= 0 {
-			size = s.dl.waitFor(math.MaxInt64)
+			var err error
+			size, err = s.dl.waitForCtx(s.ctx, math.MaxInt64)
+			if err != nil {
+				return err
+			}
 		}
 		off = s.start + int64(float64(size-s.start)*float64(from)/float64(s.frames))
-		off = findFrame(s.dl, off)
+		off = findFrameCtx(s.ctx, s.dl, off)
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return s.ctx.Err()
+		}
 	}
-	dec, err := gomp3.NewDecoder(bufio.NewReaderSize(&downloadReader{d: s.dl, pos: off}, 64<<10))
+	dec, err := gomp3.NewDecoder(bufio.NewReaderSize(&downloadReader{d: s.dl, pos: off, ctx: s.ctx}, 64<<10))
 	if err != nil {
 		return err
 	}
@@ -535,14 +629,20 @@ func (s *mp3Stream) Close() error {
 // header the next frame's confirms, so that bytes that only look like one
 // within the audio do not count.
 func findFrame(dl *download, off int64) int64 {
-	w := window{dl: dl}
+	return findFrameCtx(nil, dl, off)
+}
+
+func findFrameCtx(ctx context.Context, dl *download, off int64) int64 {
+	w := window{dl: dl, ctx: ctx}
 	for tries := 0; tries < 64<<10; tries++ {
 		if !w.ensure(off + 4) {
 			return off
 		}
 		size := frameSize(w.at(off, 4))
 		if size > 0 {
-			w.ensure(off + int64(size) + 4)
+			if !w.ensure(off + int64(size) + 4) && ctx != nil && ctx.Err() != nil {
+				return off
+			}
 			next := w.at(off+int64(size), 4)
 			if len(next) < 4 || frameSize(next) > 0 {
 				return off
