@@ -35,6 +35,7 @@ type loudnessEntry struct {
 // downloads need not discard measurements, or make cached songs go unbalanced.
 type loudnessCache struct {
 	sync.Mutex
+	writeMu sync.Mutex
 	loaded  bool
 	path    string
 	entries map[string]loudnessEntry
@@ -78,20 +79,55 @@ func (c *loudnessCache) put(volumes map[string]Loudness, now time.Time) {
 		return
 	}
 	c.Lock()
-	defer c.Unlock()
 	c.load()
+	for mid, entry := range c.entries {
+		if now.Sub(entry.At) >= loudnessLifetime || entry.Volume.Peak < 0 {
+			delete(c.entries, mid)
+		}
+	}
 	for mid, volume := range volumes {
 		if mid != "" {
 			c.entries[mid] = loudnessEntry{Volume: volume, At: now}
 		}
 	}
-	if c.path == "" {
+	path := c.path
+	var snapshot map[string]loudnessEntry
+	if path != "" {
+		snapshot = make(map[string]loudnessEntry, len(c.entries))
+		for k, v := range c.entries {
+			snapshot[k] = v
+		}
+	}
+	c.Unlock()
+	if path == "" {
 		return
 	}
-	if b, err := json.Marshal(c.entries); err == nil {
-		if os.MkdirAll(filepath.Dir(c.path), 0o700) == nil {
-			_ = os.WriteFile(c.path, b, 0o600)
-		}
+	b, err := json.Marshal(snapshot)
+	if err != nil {
+		return
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	dir := filepath.Dir(path)
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, "loudness-*.part")
+	if err != nil {
+		return
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpPath)
+		return
+	}
+	if os.Rename(tmpPath, path) != nil {
+		os.Remove(tmpPath)
 	}
 }
 
@@ -144,18 +180,20 @@ func SongLoudnesses(tracks []Track) (map[string]Loudness, error) {
 		missing = append(missing, track)
 	}
 	var failures []error
+	fetched := make(map[string]Loudness, len(missing))
 	for len(missing) > 0 {
 		n := min(len(missing), 30)
 		batch, err := fetchSongLoudnesses(missing[:n])
 		for mid, volume := range batch {
 			volumes[mid] = volume
+			fetched[mid] = volume
 		}
-		songLoudnessCache.put(batch, now)
 		if err != nil {
 			failures = append(failures, err)
 		}
 		missing = missing[n:]
 	}
+	songLoudnessCache.put(fetched, now)
 	return volumes, errors.Join(failures...)
 }
 
