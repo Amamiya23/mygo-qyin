@@ -1,6 +1,7 @@
 package qqmusic
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -144,9 +146,9 @@ func LikedIDs(uid int64) ([]int64, error) {
 	if s.EncryptUin == "" {
 		return nil, errors.New("QQ 音乐登录凭证缺少账号标识，请重新登录")
 	}
-	fetchPage := func(offset int) (object, []Track, int, error) {
+	fetchPage := func(ctx context.Context, offset int) (object, []Track, int, error) {
 		var page object
-		if err := rpc("music.srfDissInfo.DissInfo", "CgiGetDiss", map[string]any{"disstid": 0, "dirid": 201, "tag": true, "song_begin": offset, "song_num": 100, "userinfo": true, "orderlist": true, "enc_host_uin": s.EncryptUin}, &page); err != nil {
+		if err := rpcWithCommContext(ctx, "music.srfDissInfo.DissInfo", "CgiGetDiss", map[string]any{"disstid": 0, "dirid": 201, "tag": true, "song_begin": offset, "song_num": 100, "userinfo": true, "orderlist": true, "enc_host_uin": s.EncryptUin}, &page, nil, nil); err != nil {
 			return nil, nil, 0, err
 		}
 		if code, ok := page["code"]; ok && string(code) != "0" {
@@ -155,7 +157,7 @@ func LikedIDs(uid int64) ([]int64, error) {
 		items := objects(page, "songlist")
 		return page, convertTracks(items), len(items), nil
 	}
-	firstPage, firstTracks, firstCount, err := fetchPage(0)
+	firstPage, firstTracks, firstCount, err := fetchPage(context.Background(), 0)
 	if err != nil {
 		return nil, err
 	}
@@ -195,23 +197,63 @@ func LikedIDs(uid int64) ([]int64, error) {
 			tracks   []Track
 			rawCount int
 			err      error
+			fetched  bool
 		}
 		results := make([]pageResult, pages)
-		sem := make(chan struct{}, 4)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var nextIdx atomic.Int64
+		var stopPage atomic.Int64
+		stopPage.Store(int64(pages))
+		var errMu sync.Mutex
+		var firstErr error
+		recordErr := func(err error) {
+			if err == nil || errors.Is(err, context.Canceled) {
+				return
+			}
+			errMu.Lock()
+			if firstErr == nil {
+				firstErr = err
+			}
+			errMu.Unlock()
+		}
+		workers := min(pages, 4)
 		var wg sync.WaitGroup
-		for p := 0; p < pages; p++ {
+		for range workers {
 			wg.Add(1)
-			go func(idx int) {
+			go func() {
 				defer wg.Done()
-				sem <- struct{}{}
-				defer func() { <-sem }()
-				page, tracks, rawCount, err := fetchPage((idx + 1) * 100)
-				results[idx] = pageResult{page: page, tracks: tracks, rawCount: rawCount, err: err}
-			}(p)
+				for {
+					idx := int(nextIdx.Add(1) - 1)
+					if idx >= pages || int64(idx) >= stopPage.Load() || ctx.Err() != nil {
+						return
+					}
+					page, tracks, rawCount, err := fetchPage(ctx, (idx+1)*100)
+					results[idx] = pageResult{page: page, tracks: tracks, rawCount: rawCount, err: err, fetched: true}
+					if err != nil {
+						recordErr(err)
+						shrinkAtomicInt64(&stopPage, int64(idx))
+						cancel()
+						return
+					}
+					if rawCount < 100 || !libraryMore(page) {
+						shrinkAtomicInt64(&stopPage, int64(idx+1))
+					}
+				}
+			}()
 		}
 		wg.Wait()
 		for _, res := range results {
+			if !res.fetched {
+				if firstErr != nil {
+					return nil, firstErr
+				}
+				break
+			}
 			if res.err != nil {
+				if errors.Is(res.err, context.Canceled) && firstErr != nil {
+					return nil, firstErr
+				}
 				return nil, res.err
 			}
 			fresh := appendUnique(res.tracks)
@@ -228,7 +270,7 @@ func LikedIDs(uid int64) ([]int64, error) {
 		}
 	}
 	for offset < 100000 {
-		page, tracks, rawCount, err := fetchPage(offset)
+		page, tracks, rawCount, err := fetchPage(context.Background(), offset)
 		if err != nil {
 			return nil, err
 		}
