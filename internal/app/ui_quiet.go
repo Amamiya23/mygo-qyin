@@ -28,11 +28,15 @@ const (
 // quietState is the quiet parts of the song Now Playing shows, and the
 // comment shown in one, kept as it fades away.
 type quietState struct {
-	track  int64
-	lines  int // how many lines they were found among
-	loaded bool
-	quiets []lyrics.Quiet
-	cm     *qqmusic.Comment
+	track      int64
+	lines      int // how many lines they were found among
+	loaded     bool
+	quiets     []lyrics.Quiet
+	cm         *qqmusic.Comment
+	hotTrack   int64
+	hotFirst   *qqmusic.Comment
+	hotLen     int
+	hotShort   []*qqmusic.Comment
 }
 
 // quietComment returns the hot comment to show at pos, nil for none, and
@@ -54,11 +58,20 @@ func (a *app) quietComment(tr *qqmusic.Track, lines []lyrics.Line, loaded bool, 
 	}
 	var hot []*qqmusic.Comment
 	if cs := &a.comments; cs.track == tr.ID {
-		for i := range cs.hot {
-			if n := utf8.RuneCountInString(cs.hot[i].Content); n > 0 && n <= quietRunes {
-				hot = append(hot, &cs.hot[i])
+		var first *qqmusic.Comment
+		if len(cs.hot) > 0 {
+			first = &cs.hot[0]
+		}
+		if qs.hotTrack != cs.track || qs.hotFirst != first || qs.hotLen != len(cs.hot) {
+			qs.hotTrack, qs.hotFirst, qs.hotLen = cs.track, first, len(cs.hot)
+			qs.hotShort = qs.hotShort[:0]
+			for i := range cs.hot {
+				if n := utf8.RuneCountInString(cs.hot[i].Content); n > 0 && n <= quietRunes {
+					qs.hotShort = append(qs.hotShort, &cs.hot[i])
+				}
 			}
 		}
+		hot = qs.hotShort
 	}
 	if len(hot) == 0 {
 		return nil, 0
