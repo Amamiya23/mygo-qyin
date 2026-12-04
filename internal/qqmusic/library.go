@@ -144,26 +144,31 @@ func LikedIDs(uid int64) ([]int64, error) {
 	if s.EncryptUin == "" {
 		return nil, errors.New("QQ 音乐登录凭证缺少账号标识，请重新登录")
 	}
-	fetchPage := func(offset int) (object, []Track, error) {
+	fetchPage := func(offset int) (object, []Track, int, error) {
 		var page object
 		if err := rpc("music.srfDissInfo.DissInfo", "CgiGetDiss", map[string]any{"disstid": 0, "dirid": 201, "tag": true, "song_begin": offset, "song_num": 100, "userinfo": true, "orderlist": true, "enc_host_uin": s.EncryptUin}, &page); err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 		if code, ok := page["code"]; ok && string(code) != "0" {
-			return nil, nil, fmt.Errorf("qqmusic: liked songs code %s", code)
+			return nil, nil, 0, fmt.Errorf("qqmusic: liked songs code %s", code)
 		}
-		return page, convertTracks(objects(page, "songlist")), nil
+		items := objects(page, "songlist")
+		return page, convertTracks(items), len(items), nil
 	}
-	firstPage, firstTracks, err := fetchPage(0)
+	firstPage, firstTracks, firstCount, err := fetchPage(0)
 	if err != nil {
 		return nil, err
 	}
 	total := int(number(firstPage, "total_song_num"))
-	var ids []int64
-	if total > len(firstTracks) && total <= 100000 {
-		ids = make([]int64, 0, total)
+	capHint := len(firstTracks)
+	if total > capHint && total <= 100000 {
+		capHint = total
 	}
-	seen := make(map[int64]bool, max(total, len(firstTracks)))
+	var ids []int64
+	if capHint > len(firstTracks) {
+		ids = make([]int64, 0, capHint)
+	}
+	seen := make(map[int64]bool, capHint)
 	appendUnique := func(tracks []Track) int {
 		fresh := 0
 		for _, track := range tracks {
@@ -175,18 +180,20 @@ func LikedIDs(uid int64) ([]int64, error) {
 		}
 		return fresh
 	}
-	appendUnique(firstTracks)
+	firstFresh := appendUnique(firstTracks)
 	if !libraryMore(firstPage) || total > 0 && len(ids) >= total {
 		return ids, nil
 	}
-	if len(firstTracks) == 0 {
+	if firstCount == 0 || firstFresh == 0 {
 		return nil, errors.New("QQ 音乐喜欢歌曲列表未能完整读取")
 	}
-	if len(firstTracks) == 100 && total > 100 && total <= 100000 {
+	if firstCount == 100 && total > 100 && total <= 100000 {
 		pages := (total - 1) / 100
 		type pageResult struct {
-			tracks []Track
-			err    error
+			page     object
+			tracks   []Track
+			rawCount int
+			err      error
 		}
 		results := make([]pageResult, pages)
 		sem := make(chan struct{}, 4)
@@ -197,8 +204,8 @@ func LikedIDs(uid int64) ([]int64, error) {
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				_, tracks, err := fetchPage((idx + 1) * 100)
-				results[idx] = pageResult{tracks: tracks, err: err}
+				page, tracks, rawCount, err := fetchPage((idx + 1) * 100)
+				results[idx] = pageResult{page: page, tracks: tracks, rawCount: rawCount, err: err}
 			}(p)
 		}
 		wg.Wait()
@@ -207,17 +214,17 @@ func LikedIDs(uid int64) ([]int64, error) {
 				return nil, res.err
 			}
 			fresh := appendUnique(res.tracks)
-			if len(ids) >= total {
+			if !libraryMore(res.page) || number(res.page, "total_song_num") > 0 && int64(len(ids)) >= number(res.page, "total_song_num") || len(ids) >= total {
 				return ids, nil
 			}
-			if len(res.tracks) == 0 || fresh == 0 {
+			if res.rawCount == 0 || fresh == 0 {
 				return nil, errors.New("QQ 音乐喜欢歌曲列表未能完整读取")
 			}
 		}
 		return ids, nil
 	}
-	for offset := len(firstTracks); offset < 100000; {
-		page, tracks, err := fetchPage(offset)
+	for offset := firstCount; offset < 100000; {
+		page, tracks, rawCount, err := fetchPage(offset)
 		if err != nil {
 			return nil, err
 		}
@@ -225,10 +232,10 @@ func LikedIDs(uid int64) ([]int64, error) {
 		if !libraryMore(page) || number(page, "total_song_num") > 0 && int64(len(ids)) >= number(page, "total_song_num") {
 			return ids, nil
 		}
-		if len(tracks) == 0 || fresh == 0 {
+		if rawCount == 0 || fresh == 0 {
 			return nil, errors.New("QQ 音乐喜欢歌曲列表未能完整读取")
 		}
-		offset += len(tracks)
+		offset += rawCount
 	}
 	return nil, errors.New("QQ 音乐喜欢歌曲列表过多，未能完整读取")
 }

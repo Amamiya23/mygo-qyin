@@ -35,10 +35,12 @@ type loudnessEntry struct {
 // downloads need not discard measurements, or make cached songs go unbalanced.
 type loudnessCache struct {
 	sync.Mutex
-	writeMu sync.Mutex
-	loaded  bool
-	path    string
-	entries map[string]loudnessEntry
+	writeMu        sync.Mutex
+	loaded         bool
+	path           string
+	entries        map[string]loudnessEntry
+	version        uint64
+	writtenVersion uint64
 }
 
 var songLoudnessCache = &loudnessCache{}
@@ -90,6 +92,8 @@ func (c *loudnessCache) put(volumes map[string]Loudness, now time.Time) {
 			c.entries[mid] = loudnessEntry{Volume: volume, At: now}
 		}
 	}
+	c.version++
+	ver := c.version
 	path := c.path
 	var snapshot map[string]loudnessEntry
 	if path != "" {
@@ -108,6 +112,9 @@ func (c *loudnessCache) put(volumes map[string]Loudness, now time.Time) {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	if ver <= c.writtenVersion {
+		return
+	}
 	dir := filepath.Dir(path)
 	if os.MkdirAll(dir, 0o700) != nil {
 		return
@@ -128,7 +135,9 @@ func (c *loudnessCache) put(volumes map[string]Loudness, now time.Time) {
 	}
 	if os.Rename(tmpPath, path) != nil {
 		os.Remove(tmpPath)
+		return
 	}
+	c.writtenVersion = ver
 }
 
 // SongLoudness returns the standard master's measurements, also for a song
