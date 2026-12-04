@@ -358,6 +358,37 @@ func TestSizedArtwork(t *testing.T) {
 			})
 		}
 	}
+	for _, tc := range []struct {
+		name string
+		pic  string
+		size int
+		want string
+	}{
+		{
+			name: "multiple markers with target size second",
+			pic:  "https://y.gtimg.cn/music/photo_new/T001R90x90M000_mid_T002R300x300M000.jpg",
+			size: 300,
+			want: "https://y.gtimg.cn/music/photo_new/T001R300x300M000_mid_T002R300x300M000.jpg",
+		},
+		{
+			name: "trailing T00 literal in mid",
+			pic:  "https://y.gtimg.cn/music/photo_new/T002R90x90M000003T00abc.jpg",
+			size: 300,
+			want: "https://y.gtimg.cn/music/photo_new/T002R300x300M000003T00abc.jpg",
+		},
+		{
+			name: "multiple markers both resized",
+			pic:  "https://y.gtimg.cn/music/photo_new/T001R90x90M000/T002R500x500M000.jpg",
+			size: 300,
+			want: "https://y.gtimg.cn/music/photo_new/T001R300x300M000/T002R300x300M000.jpg",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Sized(tc.pic, tc.size); got != tc.want {
+				t.Errorf("Sized(%q, %d) = %q, want %q", tc.pic, tc.size, got, tc.want)
+			}
+		})
+	}
 }
 
 // Login used to expose album, MV and native-only charts as song playlists that opened empty.

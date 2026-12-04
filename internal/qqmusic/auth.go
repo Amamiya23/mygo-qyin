@@ -64,7 +64,7 @@ type qrLogin struct {
 var authHTTP = newAuthHTTPClient()
 
 func newAuthHTTPClient() *http.Client {
-	transport := network.Transport()
+	transport := network.DefaultTransport()
 	return &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 

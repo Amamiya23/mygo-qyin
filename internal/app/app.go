@@ -221,7 +221,7 @@ type app struct {
 	sessionDue    bool // a save of the session is due
 }
 
-// post runs fn on the main thread and redraws both windows. Without a
+// post runs fn on the main thread and redraws all windows. Without a
 // window, as in tests, it drops fn.
 func (a *app) post(fn func()) {
 	if a.postFn != nil {
@@ -234,6 +234,36 @@ func (a *app) post(fn func()) {
 	a.win.Update(func() {
 		fn()
 		a.redraw()
+	})
+}
+
+// postArt runs fn on the main thread and redraws only windows that render
+// artwork, avoiding desktop/taskbar lyric and settings redraw storms while
+// browsing cover grids.
+func (a *app) postArt(fn func()) {
+	if a.postFn != nil {
+		a.postFn(fn)
+		return
+	}
+	if a.win == nil {
+		return
+	}
+	a.win.Update(func() {
+		fn()
+		invalidateWindow(a.win)
+		if a.notch != nil && a.notch.win != nil {
+			invalidateWindow(a.notch.win)
+		}
+		if d := a.taskbarLyrics; d != nil && d.visible && a.settings.TaskbarLyrics {
+			if d.coverWin != nil {
+				invalidateWindow(d.coverWin)
+			} else if d.win != nil && a.settings.showTaskbarLyricsCover() {
+				invalidateWindow(d.win)
+			}
+		}
+		if d := a.taskbarLyrics; d != nil && d.controls != nil && d.controlsOpen {
+			invalidateWindow(d.controls)
+		}
 	})
 }
 
@@ -356,7 +386,7 @@ func Run() error {
 		a.npPane = a.lyricsPaneChosen()
 		// Before the window: on Windows it lays out its content as it is
 		// made, and the view asks the player what plays.
-		a.art = newArtCache(a.post)
+		a.art = newArtCache(a.postArt)
 		a.pl = player.New(a.post)
 		a.pl.Quality = func() string { return a.settings.Quality }
 		a.pl.Normalize = func() string { return a.settings.volumeBalance() }

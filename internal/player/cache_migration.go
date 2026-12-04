@@ -21,6 +21,8 @@ func (c *Cache) CopyTo(target *Cache, progress func(done, total int64)) (cleanup
 	if c == nil || target == nil {
 		return nil, errors.New("cache migration requires a source and target")
 	}
+	c.Wait()
+	target.Wait()
 	sourceDir, err := filepath.Abs(c.dir)
 	if err != nil {
 		return nil, err
@@ -138,6 +140,7 @@ func (c *Cache) CopyTo(target *Cache, progress func(done, total int64)) (cleanup
 		}
 	}
 	return func() error {
+		c.Wait()
 		var failures []error
 		for _, song := range songs {
 			if err := os.Remove(song.audio.path); err != nil && !errors.Is(err, os.ErrNotExist) {

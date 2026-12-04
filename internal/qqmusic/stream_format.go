@@ -59,7 +59,12 @@ func inspectFLACStream(ctx context.Context, rawURL string) (*meta.StreamInfo, in
 	if err != nil {
 		return nil, 0, &streamProbeError{err: err}
 	}
-	defer res.Body.Close()
+	defer func() {
+		if res.StatusCode == http.StatusPartialContent {
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 65536))
+		}
+		res.Body.Close()
+	}()
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusPartialContent {
 		return nil, 0, ErrUnavailable
 	}

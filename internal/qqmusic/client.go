@@ -23,7 +23,7 @@ import (
 const UserAgent = "QQMusic 14090008(android 10)"
 const musicuURL = "https://u.y.qq.com/cgi-bin/musicu.fcg"
 
-var httpClient = &http.Client{Transport: network.Transport(), Timeout: 25 * time.Second}
+var httpClient = &http.Client{Transport: network.DefaultTransport(), Timeout: 25 * time.Second}
 
 // rememberedTrack keeps the fields needed to resolve playback and fill gaps
 // in sparse search results after the original page or queue has gone away.
@@ -288,7 +288,18 @@ func Fetch(rawURL string) ([]byte, error) {
 	return readHTTP(req)
 }
 
-var imageSizePattern = regexp.MustCompile(`(T00[12])R\d+x\d+M000`)
+var imageSizeBuckets = [...]struct {
+	max    int
+	suffix string
+}{
+	{90, "R90x90M000"},
+	{120, "R120x120M000"},
+	{150, "R150x150M000"},
+	{180, "R180x180M000"},
+	{300, "R300x300M000"},
+	{500, "R500x500M000"},
+	{800, "R800x800M000"},
+}
 
 func Sized(pic string, n int) string {
 	if pic == "" {
@@ -296,14 +307,65 @@ func Sized(pic string, n int) string {
 	}
 	// QQ serves fixed thumbnail sizes; arbitrary UI sizes such as 96 or 600
 	// return 404. Round up to retain detail, capped at the largest supported size.
-	px := 800
-	for _, size := range [...]int{90, 120, 150, 180, 300, 500, 800} {
-		if n <= size {
-			px = size
+	want := "R800x800M000"
+	for _, b := range imageSizeBuckets {
+		if n <= b.max {
+			want = b.suffix
 			break
 		}
 	}
-	return imageSizePattern.ReplaceAllString(strings.Replace(pic, "http://", "https://", 1), fmt.Sprintf("${1}R%dx%dM000", px, px))
+	s := pic
+	if strings.Contains(s, "http://") {
+		s = strings.Replace(s, "http://", "https://", 1)
+	}
+	// Fast scan for (T00[12])R\d+x\d+M000 without regex overhead.
+	var out strings.Builder
+	scan, copied := 0, 0
+	for {
+		idx := strings.Index(s[scan:], "T00")
+		if idx < 0 {
+			break
+		}
+		i := scan + idx
+		if i+5 >= len(s) || (s[i+3] != '1' && s[i+3] != '2') || s[i+4] != 'R' {
+			scan = i + 3
+			continue
+		}
+		j := i + 5
+		d1 := j
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		if j == d1 || j >= len(s) || s[j] != 'x' {
+			scan = i + 4
+			continue
+		}
+		j++
+		d2 := j
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		if j == d2 || j+4 > len(s) || s[j:j+4] != "M000" {
+			scan = i + 4
+			continue
+		}
+		end := j + 4
+		if s[i+4:end] == want {
+			scan = end
+			continue
+		}
+		if out.Len() == 0 {
+			out.Grow(len(s) + 8)
+		}
+		out.WriteString(s[copied : i+4])
+		out.WriteString(want)
+		scan, copied = end, end
+	}
+	if out.Len() == 0 {
+		return s
+	}
+	out.WriteString(s[copied:])
+	return out.String()
 }
 func albumCover(mid string) string {
 	if mid == "" {
@@ -320,11 +382,28 @@ func artistCover(mid string) string {
 
 type object map[string]json.RawMessage
 
-func obj(raw json.RawMessage) object { var o object; _ = json.Unmarshal(raw, &o); return o }
+var nullRaw = []byte("null")
+
+func hasRaw(raw json.RawMessage) bool {
+	return len(raw) > 0 && !bytes.Equal(raw, nullRaw)
+}
+
+func obj(raw json.RawMessage) object {
+	if !hasRaw(raw) {
+		return nil
+	}
+	var o object
+	_ = json.Unmarshal(raw, &o)
+	return o
+}
 func text(o object, keys ...string) string {
 	for _, k := range keys {
+		raw := o[k]
+		if !hasRaw(raw) {
+			continue
+		}
 		var s string
-		if json.Unmarshal(o[k], &s) == nil && s != "" {
+		if json.Unmarshal(raw, &s) == nil && s != "" {
 			return s
 		}
 	}
@@ -332,14 +411,18 @@ func text(o object, keys ...string) string {
 }
 func number(o object, keys ...string) int64 {
 	for _, k := range keys {
+		raw := o[k]
+		if !hasRaw(raw) {
+			continue
+		}
 		var n json.Number
-		if json.Unmarshal(o[k], &n) == nil {
+		if json.Unmarshal(raw, &n) == nil {
 			if i, err := strconv.ParseInt(n.String(), 10, 64); err == nil {
 				return i
 			}
 		}
 		var s string
-		if json.Unmarshal(o[k], &s) == nil {
+		if json.Unmarshal(raw, &s) == nil {
 			if i, err := strconv.ParseInt(s, 10, 64); err == nil {
 				return i
 			}
@@ -349,30 +432,41 @@ func number(o object, keys ...string) int64 {
 }
 func objects(o object, keys ...string) []object {
 	for _, k := range keys {
+		raw := o[k]
+		if !hasRaw(raw) {
+			continue
+		}
 		var out []object
-		if json.Unmarshal(o[k], &out) == nil && out != nil {
+		if json.Unmarshal(raw, &out) == nil && out != nil {
 			return out
 		}
 	}
 	return nil
 }
+func parseArtist(o object) Artist {
+	return Artist{ID: number(o, "id", "singerid", "singer_id", "singerID"), MID: text(o, "mid", "singermid", "singer_mid", "singerMid", "singerMID"), Name: text(o, "name", "singername", "singer_name", "singerName")}
+}
 func convertArtist(o object) Artist {
-	a := Artist{ID: number(o, "id", "singerid", "singer_id", "singerID"), MID: text(o, "mid", "singermid", "singer_mid", "singerMid", "singerMID"), Name: text(o, "name", "singername", "singer_name", "singerName")}
-	mediaRegistry.Lock()
+	a := parseArtist(o)
 	if a.ID > 0 && a.MID != "" {
+		mediaRegistry.Lock()
 		mediaRegistry.artists[a.ID] = a
+		mediaRegistry.Unlock()
 	}
-	mediaRegistry.Unlock()
+	return a
+}
+func parseAlbum(o object) Album {
+	a := Album{ID: number(o, "id", "albumid", "albumID", "album_id"), MID: text(o, "mid", "albummid", "albumMID", "albumMid", "album_mid"), Name: text(o, "name", "title", "albumname", "albumName", "album_name")}
+	a.PicURL = albumCover(a.MID)
 	return a
 }
 func convertAlbum(o object) Album {
-	a := Album{ID: number(o, "id", "albumid", "albumID", "album_id"), MID: text(o, "mid", "albummid", "albumMID", "albumMid", "album_mid"), Name: text(o, "name", "title", "albumname", "albumName", "album_name")}
-	a.PicURL = albumCover(a.MID)
-	mediaRegistry.Lock()
+	a := parseAlbum(o)
 	if a.ID > 0 && a.MID != "" {
+		mediaRegistry.Lock()
 		mediaRegistry.albums[a.ID] = a
+		mediaRegistry.Unlock()
 	}
-	mediaRegistry.Unlock()
 	return a
 }
 func convertTrack(o object) Track {
@@ -393,16 +487,16 @@ func parseTrack(o object) Track {
 		o = nested
 	}
 	t := Track{ID: number(o, "id", "songid", "songId"), MID: text(o, "mid", "songmid", "songMid"), Name: text(o, "title", "name", "songname", "songName"), Duration: number(o, "interval") * 1000}
-	if raw := o["volume"]; len(raw) > 0 {
+	if raw := o["volume"]; hasRaw(raw) {
 		var volume *Loudness
 		if json.Unmarshal(raw, &volume) == nil && volume != nil && volume.Peak >= 0 {
 			t.Volume = volume
 		}
 	}
 	for _, a := range objects(o, "singer", "singers") {
-		t.Artists = append(t.Artists, convertArtist(a))
+		t.Artists = append(t.Artists, parseArtist(a))
 	}
-	t.Album = convertAlbum(obj(o["album"]))
+	t.Album = parseAlbum(obj(o["album"]))
 	if t.Album.ID == 0 {
 		t.Album = Album{ID: number(o, "albumid", "album_id"), MID: text(o, "albummid", "album_mid"), Name: text(o, "albumname", "album_name")}
 		t.Album.PicURL = albumCover(t.Album.MID)
@@ -430,10 +524,13 @@ func parseTrack(o object) Track {
 func convertTracks(entries []object) []Track {
 	tracks := make([]Track, 0, len(entries))
 	for _, o := range entries {
-		t := convertTrack(o)
+		t := parseTrack(o)
 		if t.ID > 0 && t.MID != "" {
 			tracks = append(tracks, t)
 		}
+	}
+	if len(tracks) > 0 {
+		RememberTracks(tracks)
 	}
 	return tracks
 }

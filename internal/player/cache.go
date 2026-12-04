@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,12 +70,27 @@ type CachedPurchasedAlbums struct {
 // covers/<hash>.img, lyrics under lyrics/<id>.json, playlists under
 // playlists/<id>.json, and purchased lists under purchased/*.json. Once they
 // take more than the limit, those used longest ago go first.
+const (
+	lruTouchInterval  = 10 * time.Minute
+	partSweepInterval = 10 * time.Minute
+	pruneInterval     = time.Minute
+	minPruneBatch     = 1 << 20
+	maxPruneBatch     = 16 << 20
+)
+
 type Cache struct {
 	dir string
 
-	mu      sync.Mutex
-	limit   int64 // in bytes; 0 keeps nothing
-	pruneMu sync.Mutex
+	mu           sync.Mutex
+	limit        int64 // in bytes; 0 keeps nothing
+	pendingBytes int64
+	lastPrune    time.Time
+	lastDropPart time.Time
+	pruneActive  bool
+	pruneAgain   bool
+	pruneKeep    string
+	pruneDone    chan struct{}
+	pruneMu      sync.Mutex
 }
 
 // NewCache returns a cache in dir of limit bytes.
@@ -158,13 +174,13 @@ func (c *Cache) lookup(id int64, level string) (*download, *qqmusic.Stream, bool
 		if err != nil {
 			continue
 		}
-		if info, err := f.Stat(); err != nil || st.Size <= 0 || info.Size() != st.Size {
+		info, err := f.Stat()
+		if err != nil || st.Size <= 0 || info.Size() != st.Size {
 			f.Close()
 			continue
 		}
 		// Played now: the last to go.
-		now := time.Now()
-		os.Chtimes(path, now, now)
+		touchLRU(path, info.ModTime())
 		return opened(f, st.Size), &st, true
 	}
 	return nil, nil, false
@@ -176,12 +192,11 @@ func (c *Cache) LookupCover(url string) ([]byte, bool) {
 		return nil, false
 	}
 	path := c.coverPath(url)
-	data, err := os.ReadFile(path)
+	data, modTime, err := readFileWithModTime(path)
 	if err != nil || len(data) == 0 {
 		return nil, false
 	}
-	now := time.Now()
-	os.Chtimes(path, now, now)
+	touchLRU(path, modTime)
 	return data, true
 }
 
@@ -192,7 +207,7 @@ func (c *Cache) KeepCover(url string, data []byte) bool {
 	}
 	path, ok := c.writeAsset(c.coverPath(url), data)
 	if ok {
-		c.prune(path)
+		c.schedulePrune(path, int64(len(data)))
 	}
 	return ok
 }
@@ -211,7 +226,7 @@ func (c *Cache) LookupLyrics(id int64) (CachedLyrics, bool) {
 		return CachedLyrics{}, false
 	}
 	path := c.lyricPath(id)
-	b, err := os.ReadFile(path)
+	b, modTime, err := readFileWithModTime(path)
 	if err != nil {
 		return CachedLyrics{}, false
 	}
@@ -219,8 +234,7 @@ func (c *Cache) LookupLyrics(id int64) (CachedLyrics, bool) {
 	if json.Unmarshal(b, &cached) != nil {
 		return CachedLyrics{}, false
 	}
-	now := time.Now()
-	os.Chtimes(path, now, now)
+	touchLRU(path, modTime)
 	return cached, true
 }
 
@@ -235,7 +249,7 @@ func (c *Cache) KeepLyrics(id int64, lrc, translation, timed string) bool {
 	}
 	path, ok := c.writeAsset(c.lyricPath(id), b)
 	if ok {
-		c.prune(path)
+		c.schedulePrune(path, int64(len(b)))
 	}
 	return ok
 }
@@ -252,7 +266,7 @@ func (c *Cache) LookupPlaylist(id int64) (*qqmusic.Playlist, time.Time, bool) {
 		return nil, time.Time{}, false
 	}
 	path := c.playlistPath(id)
-	b, err := os.ReadFile(path)
+	b, modTime, err := readFileWithModTime(path)
 	if err != nil {
 		return nil, time.Time{}, false
 	}
@@ -260,8 +274,7 @@ func (c *Cache) LookupPlaylist(id int64) (*qqmusic.Playlist, time.Time, bool) {
 	if json.Unmarshal(b, &cached) != nil || cached.Playlist.ID != id {
 		return nil, time.Time{}, false
 	}
-	now := time.Now()
-	os.Chtimes(path, now, now)
+	touchLRU(path, modTime)
 	pl := cached.Playlist
 	return &pl, cached.CachedAt, true
 }
@@ -285,7 +298,7 @@ func (c *Cache) KeepPlaylistData(id int64, data []byte) bool {
 	}
 	path, ok := c.writeAsset(c.playlistPath(id), data)
 	if ok {
-		c.prune(path)
+		c.schedulePrune(path, int64(len(data)))
 	}
 	return ok
 }
@@ -304,7 +317,7 @@ func (c *Cache) LookupUserPlaylists(uid int64) (made, saved []qqmusic.Playlist, 
 		return nil, nil, false
 	}
 	path := c.userPlaylistsPath(uid)
-	b, err := os.ReadFile(path)
+	b, modTime, err := readFileWithModTime(path)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -312,8 +325,7 @@ func (c *Cache) LookupUserPlaylists(uid int64) (made, saved []qqmusic.Playlist, 
 	if json.Unmarshal(b, &cached) != nil {
 		return nil, nil, false
 	}
-	now := time.Now()
-	os.Chtimes(path, now, now)
+	touchLRU(path, modTime)
 	return cached.Made, cached.Saved, true
 }
 
@@ -328,7 +340,7 @@ func (c *Cache) KeepUserPlaylists(uid int64, made, saved []qqmusic.Playlist) boo
 	}
 	path, ok := c.writeAsset(c.userPlaylistsPath(uid), b)
 	if ok {
-		c.prune(path)
+		c.schedulePrune(path, int64(len(b)))
 	}
 	return ok
 }
@@ -353,7 +365,7 @@ func (c *Cache) LookupPurchasedSongs(uid int64) (songs []qqmusic.Track, more boo
 		return nil, false, time.Time{}, false
 	}
 	path := c.purchasedSongsPath(uid)
-	b, err := os.ReadFile(path)
+	b, modTime, err := readFileWithModTime(path)
 	if err != nil {
 		return nil, false, time.Time{}, false
 	}
@@ -361,8 +373,7 @@ func (c *Cache) LookupPurchasedSongs(uid int64) (songs []qqmusic.Track, more boo
 	if json.Unmarshal(b, &cached) != nil {
 		return nil, false, time.Time{}, false
 	}
-	now := time.Now()
-	os.Chtimes(path, now, now)
+	touchLRU(path, modTime)
 	return cached.Songs, cached.More, cached.CachedAt, true
 }
 
@@ -385,7 +396,7 @@ func (c *Cache) KeepPurchasedSongsData(uid int64, data []byte) bool {
 	}
 	path, ok := c.writeAsset(c.purchasedSongsPath(uid), data)
 	if ok {
-		c.prune(path)
+		c.schedulePrune(path, int64(len(data)))
 	}
 	return ok
 }
@@ -402,7 +413,7 @@ func (c *Cache) LookupPurchasedAlbums(uid int64) (albums []qqmusic.AlbumProfile,
 		return nil, false, time.Time{}, false
 	}
 	path := c.purchasedAlbumsPath(uid)
-	b, err := os.ReadFile(path)
+	b, modTime, err := readFileWithModTime(path)
 	if err != nil {
 		return nil, false, time.Time{}, false
 	}
@@ -410,8 +421,7 @@ func (c *Cache) LookupPurchasedAlbums(uid int64) (albums []qqmusic.AlbumProfile,
 	if json.Unmarshal(b, &cached) != nil {
 		return nil, false, time.Time{}, false
 	}
-	now := time.Now()
-	os.Chtimes(path, now, now)
+	touchLRU(path, modTime)
 	return cached.Albums, cached.More, cached.CachedAt, true
 }
 
@@ -434,7 +444,7 @@ func (c *Cache) KeepPurchasedAlbumsData(uid int64, data []byte) bool {
 	}
 	path, ok := c.writeAsset(c.purchasedAlbumsPath(uid), data)
 	if ok {
-		c.prune(path)
+		c.schedulePrune(path, int64(len(data)))
 	}
 	return ok
 }
@@ -603,10 +613,31 @@ func (c *Cache) Clear() {
 	if c == nil {
 		return
 	}
+	c.mu.Lock()
+	c.pendingBytes = 0
+	c.pruneAgain = false
+	done := c.pruneDone
+	c.mu.Unlock()
+	if done != nil {
+		<-done
+	}
 	c.pruneMu.Lock()
 	defer c.pruneMu.Unlock()
 	for _, f := range c.items() {
 		c.remove(f)
+	}
+}
+
+// Wait blocks until any active background prune finishes.
+func (c *Cache) Wait() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	done := c.pruneDone
+	c.mu.Unlock()
+	if done != nil {
+		<-done
 	}
 }
 
@@ -618,10 +649,20 @@ type cachedItem struct {
 }
 
 func (c *Cache) songs() []cachedItem {
+	return c.scanSongs(false)
+}
+
+func (c *Cache) scanSongs(dropOldParts bool) []cachedItem {
 	var out []cachedItem
 	entries, _ := os.ReadDir(c.dir)
 	for _, e := range entries {
 		ext := filepath.Ext(e.Name())
+		if dropOldParts && ext == ".part" {
+			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
+				os.Remove(filepath.Join(c.dir, e.Name()))
+			}
+			continue
+		}
 		if ext != ".mp3" && ext != ".flac" {
 			continue
 		}
@@ -635,18 +676,29 @@ func (c *Cache) songs() []cachedItem {
 }
 
 func (c *Cache) items() []cachedItem {
-	out := c.songs()
-	out = appendDirItems(out, filepath.Join(c.dir, coversSubdir), coverExt)
-	out = appendDirItems(out, filepath.Join(c.dir, lyricsSubdir), lyricExt)
-	out = appendDirItems(out, filepath.Join(c.dir, playlistsSubdir), playlistExt)
-	out = appendDirItems(out, filepath.Join(c.dir, purchasedSubdir), purchasedExt)
+	return c.scanItems(false)
+}
+
+func (c *Cache) scanItems(dropOldParts bool) []cachedItem {
+	out := c.scanSongs(dropOldParts)
+	out = appendDirItems(out, filepath.Join(c.dir, coversSubdir), coverExt, dropOldParts)
+	out = appendDirItems(out, filepath.Join(c.dir, lyricsSubdir), lyricExt, dropOldParts)
+	out = appendDirItems(out, filepath.Join(c.dir, playlistsSubdir), playlistExt, dropOldParts)
+	out = appendDirItems(out, filepath.Join(c.dir, purchasedSubdir), purchasedExt, dropOldParts)
 	return out
 }
 
-func appendDirItems(out []cachedItem, dir, wantExt string) []cachedItem {
+func appendDirItems(out []cachedItem, dir, wantExt string, dropOldParts bool) []cachedItem {
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
-		if filepath.Ext(e.Name()) != wantExt {
+		ext := filepath.Ext(e.Name())
+		if dropOldParts && ext == ".part" {
+			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
+				os.Remove(filepath.Join(dir, e.Name()))
+			}
+			continue
+		}
+		if ext != wantExt {
 			continue
 		}
 		info, err := e.Info()
@@ -668,6 +720,101 @@ func (c *Cache) remove(item cachedItem) bool {
 	return true
 }
 
+func touchLRU(path string, modTime time.Time) {
+	if modTime.IsZero() || time.Since(modTime) < lruTouchInterval {
+		return
+	}
+	now := time.Now()
+	os.Chtimes(path, now, now)
+}
+
+func readFileWithModTime(path string) ([]byte, time.Time, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer f.Close()
+	var modTime time.Time
+	var size int64
+	if info, statErr := f.Stat(); statErr == nil {
+		modTime = info.ModTime()
+		size = info.Size()
+	}
+	if size >= 0 && size < 1<<30 {
+		buf := make([]byte, size+1)
+		n, readErr := io.ReadFull(f, buf)
+		if readErr == io.EOF || readErr == io.ErrUnexpectedEOF {
+			return buf[:n], modTime, nil
+		}
+		if readErr != nil {
+			return nil, time.Time{}, readErr
+		}
+		rest, restErr := io.ReadAll(f)
+		if restErr != nil {
+			return nil, time.Time{}, restErr
+		}
+		return append(buf[:n], rest...), modTime, nil
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return data, modTime, nil
+}
+
+// schedulePrune coalesces small-asset writes into one background prune once
+// enough bytes have been written or enough time has passed.
+func (c *Cache) schedulePrune(keep string, added int64) {
+	if c == nil {
+		return
+	}
+	now := time.Now()
+	c.mu.Lock()
+	c.pendingBytes += added
+	if keep != "" {
+		c.pruneKeep = keep
+	}
+	var batch int64
+	if c.limit > 0 {
+		batch = min(max(c.limit/8, min(minPruneBatch, max(c.limit/4, 1))), maxPruneBatch)
+	}
+	due := c.pendingBytes >= batch || c.lastPrune.IsZero() || now.Sub(c.lastPrune) >= pruneInterval
+	if !due {
+		c.mu.Unlock()
+		return
+	}
+	if c.pruneActive {
+		c.pruneAgain = true
+		c.mu.Unlock()
+		return
+	}
+	c.pruneActive = true
+	c.pendingBytes = 0
+	c.lastPrune = now
+	target := c.pruneKeep
+	done := make(chan struct{})
+	c.pruneDone = done
+	c.mu.Unlock()
+	go func() {
+		for {
+			c.prune(target)
+			c.mu.Lock()
+			if !c.pruneAgain {
+				c.pruneActive = false
+				c.pruneDone = nil
+				close(done)
+				c.mu.Unlock()
+				return
+			}
+			c.pruneAgain = false
+			c.pendingBytes = 0
+			c.lastPrune = time.Now()
+			target = c.pruneKeep
+			c.mu.Unlock()
+		}
+	}()
+}
+
 // prune drops the entries used longest ago until the rest fit the limit,
 // but keep, the entry just kept.
 func (c *Cache) prune(keep string) {
@@ -676,32 +823,29 @@ func (c *Cache) prune(keep string) {
 	}
 	c.pruneMu.Lock()
 	defer c.pruneMu.Unlock()
-	limit := c.currentLimit()
-	c.dropParts()
-	items := c.items()
-	slices.SortFunc(items, func(a, b cachedItem) int { return a.used.Compare(b.used) })
+	c.mu.Lock()
+	limit := c.limit
+	now := time.Now()
+	dropParts := c.lastDropPart.IsZero() || now.Sub(c.lastDropPart) >= partSweepInterval
+	if dropParts {
+		c.lastDropPart = now
+	}
+	c.mu.Unlock()
+	items := c.scanItems(dropParts)
 	var total int64
 	for _, f := range items {
 		total += f.size
 	}
+	if total <= limit {
+		return
+	}
+	slices.SortFunc(items, func(a, b cachedItem) int { return a.used.Compare(b.used) })
 	for _, f := range items {
 		if total <= limit {
 			return
 		}
 		if f.path != keep && c.remove(f) {
 			total -= f.size
-		}
-	}
-}
-
-// dropParts removes temporary partial files left by an app that quit mid-write.
-func (c *Cache) dropParts() {
-	for _, dir := range []string{c.dir, filepath.Join(c.dir, coversSubdir), filepath.Join(c.dir, lyricsSubdir), filepath.Join(c.dir, playlistsSubdir), filepath.Join(c.dir, purchasedSubdir)} {
-		parts, _ := filepath.Glob(filepath.Join(dir, "*.part"))
-		for _, path := range parts {
-			if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) > time.Hour {
-				os.Remove(path)
-			}
 		}
 	}
 }

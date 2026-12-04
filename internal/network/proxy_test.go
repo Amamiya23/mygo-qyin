@@ -73,3 +73,40 @@ func TestRequestUsesSystemProxy(t *testing.T) {
 		t.Fatalf("requests=%d body=%q err=%v", requests, body, err)
 	}
 }
+
+// Alternating between an environment HTTPS proxy and a system HTTP proxy keeps both compiled caches warm.
+func TestProxyCacheKeepsEnvAndSystemSeparate(t *testing.T) {
+	for _, name := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("HTTPS_PROXY", "http://env-https.test:8443")
+	old := readSystemProxy
+	t.Cleanup(func() { readSystemProxy = old })
+	readSystemProxy = func() (string, string) { return "sys-http.test:8080", "*.local" }
+
+	httpReq, _ := http.NewRequest(http.MethodGet, "http://qq.invalid/a", nil)
+	httpsReq, _ := http.NewRequest(http.MethodGet, "https://qq.invalid/b", nil)
+
+	gotHTTP, err := requestProxy(httpReq)
+	if err != nil || gotHTTP == nil || gotHTTP.String() != "http://sys-http.test:8080" {
+		t.Fatalf("http proxy = %v, %v", gotHTTP, err)
+	}
+	resolvedProxyCache.mu.RLock()
+	firstCompiled := resolvedProxyCache.compiled
+	resolvedProxyCache.mu.RUnlock()
+
+	gotHTTPS, err := requestProxy(httpsReq)
+	if err != nil || gotHTTPS == nil || gotHTTPS.String() != "http://env-https.test:8443" {
+		t.Fatalf("https proxy = %v, %v", gotHTTPS, err)
+	}
+	gotHTTP2, err := requestProxy(httpReq)
+	if err != nil || gotHTTP2 == nil || gotHTTP2.String() != "http://sys-http.test:8080" {
+		t.Fatalf("second http proxy = %v, %v", gotHTTP2, err)
+	}
+	resolvedProxyCache.mu.RLock()
+	secondCompiled := resolvedProxyCache.compiled
+	resolvedProxyCache.mu.RUnlock()
+	if firstCompiled == nil || firstCompiled != secondCompiled {
+		t.Fatal("HTTPS environment proxy lookup evicted the cached system proxy compiler")
+	}
+}

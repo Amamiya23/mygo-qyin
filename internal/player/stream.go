@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/audio"
 	gomp3 "github.com/hajimehoshi/go-mp3"
@@ -31,10 +32,12 @@ type download struct {
 	cond   sync.Cond
 	file   *os.File // where the song is, or nil: then data
 	data   []byte
-	n      int64 // the bytes in so far
-	size   int64 // expected, or 0 if unknown
-	done   bool
-	err    error
+	n          int64 // the bytes in so far
+	size       int64 // expected, or 0 if unknown
+	done       bool
+	err        error
+	atomicN    atomic.Int64
+	atomicDone atomic.Int32 // 0: running, 1: done without error, 2: done with error
 	cancel context.CancelFunc
 	// part is the file's path until the cache keeps it, which keep does
 	// once the song has all come in: the path it is at then.
@@ -49,7 +52,7 @@ type download struct {
 	closed bool
 }
 
-var streamHTTP = &http.Client{Transport: network.Transport()}
+var streamHTTP = &http.Client{Transport: network.DefaultTransport()}
 
 // startDownload fetches url, of size bytes if known, into part, a file
 // that keep keeps once it has all come in: or into memory, without one.
@@ -81,6 +84,8 @@ func prealloc(size int64) int64 { return min(size, maxPrealloc) }
 // downloaded returns a download that has all of b in already.
 func downloaded(b []byte) *download {
 	d := &download{data: b, n: int64(len(b)), size: int64(len(b)), done: true, cancel: func() {}, users: 1}
+	d.atomicN.Store(d.n)
+	d.atomicDone.Store(1)
 	d.cond.L = &d.mu
 	return d
 }
@@ -89,17 +94,28 @@ func downloaded(b []byte) *download {
 // size bytes, as a song from the cache.
 func opened(f *os.File, size int64) *download {
 	d := &download{file: f, n: size, size: size, done: true, cancel: func() {}, users: 1}
+	d.atomicN.Store(size)
+	d.atomicDone.Store(1)
 	d.cond.L = &d.mu
 	return d
+}
+
+func (d *download) markDoneLocked(err error) {
+	if !d.done {
+		d.done, d.err = true, err
+		if err == nil {
+			d.atomicDone.Store(1)
+		} else {
+			d.atomicDone.Store(2)
+		}
+	}
 }
 
 func (d *download) run(ctx context.Context, url string) {
 	defer d.release()
 	finish := func(err error) {
 		d.mu.Lock()
-		if !d.done {
-			d.done, d.err = true, err
-		}
+		d.markDoneLocked(err)
 		d.cond.Broadcast()
 		d.mu.Unlock()
 	}
@@ -158,6 +174,7 @@ func (d *download) write(b []byte) {
 		d.data = append(d.data, b...)
 	}
 	d.n += int64(len(b))
+	d.atomicN.Store(d.n)
 	d.cond.Broadcast()
 	d.mu.Unlock()
 }
@@ -171,6 +188,7 @@ func (d *download) toMemory() {
 	got, _ := d.file.ReadAt(d.data, 0)
 	d.data = d.data[:got]
 	d.n = int64(got)
+	d.atomicN.Store(d.n)
 	d.file.Close()
 	os.Remove(d.part)
 	d.file, d.part = nil, ""
@@ -196,7 +214,9 @@ func (d *download) hand() (string, error) {
 		f, err = os.Open(path)
 	}
 	if err != nil {
-		d.file, d.n, d.done, d.err = nil, 0, true, err
+		d.file, d.n = nil, 0
+		d.atomicN.Store(0)
+		d.markDoneLocked(err)
 		return "", err
 	}
 	d.file = f
@@ -212,9 +232,7 @@ func (d *download) hand() (string, error) {
 func (d *download) abort() {
 	d.cancel()
 	d.mu.Lock()
-	if !d.done {
-		d.done, d.err = true, context.Canceled
-	}
+	d.markDoneLocked(context.Canceled)
 	d.cond.Broadcast()
 	d.mu.Unlock()
 }
@@ -224,9 +242,7 @@ func (d *download) abort() {
 func (d *download) Close() {
 	d.cancel()
 	d.mu.Lock()
-	if !d.done {
-		d.done, d.err = true, context.Canceled
-	}
+	d.markDoneLocked(context.Canceled)
 	d.cond.Broadcast()
 	closed := d.closed
 	d.closed = true
@@ -263,19 +279,18 @@ func (d *download) release() {
 		os.Remove(d.part)
 	}
 	d.file, d.data, d.n, d.part = nil, nil, 0, ""
+	d.atomicN.Store(0)
 }
 
 // Progress returns the share of the song downloaded so far.
 func (d *download) Progress() float64 {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.done && d.err == nil {
+	if d.atomicDone.Load() == 1 {
 		return 1
 	}
 	if d.size <= 0 {
 		return 0
 	}
-	return float64(d.n) / float64(d.size)
+	return float64(d.atomicN.Load()) / float64(d.size)
 }
 
 // waitFor waits until n bytes are in, or the download ended, and returns

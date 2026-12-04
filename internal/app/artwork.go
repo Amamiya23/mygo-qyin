@@ -185,6 +185,7 @@ func (c *artCache) load(url string, a *artwork, need artNeeds) {
 		c.sem <- struct{}{}
 		var result *artwork
 		var err error
+		var fetched []byte
 		if a == nil {
 			if disk != nil {
 				if cached, ok := disk.LookupCover(url); ok {
@@ -200,7 +201,7 @@ func (c *artCache) load(url string, a *artwork, need artNeeds) {
 				if err == nil {
 					result, err = decodeArt(data, need)
 					if err == nil && disk != nil {
-						disk.KeepCover(url, data)
+						fetched = data
 					}
 				}
 			}
@@ -208,6 +209,9 @@ func (c *artCache) load(url string, a *artwork, need artNeeds) {
 			result, err = deriveArt(data, need)
 		}
 		<-c.sem
+		if fetched != nil {
+			disk.KeepCover(url, fetched)
+		}
 		c.post(func() {
 			delete(c.busy, url)
 			if err != nil {

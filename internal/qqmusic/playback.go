@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -222,6 +223,9 @@ func streamResponds(ctx context.Context, domain, purl string) bool {
 	res, err := httpClient.Do(req)
 	if err != nil {
 		return false
+	}
+	if res.StatusCode == http.StatusPartialContent {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64))
 	}
 	res.Body.Close()
 	return res.StatusCode == http.StatusOK || res.StatusCode == http.StatusPartialContent
