@@ -309,6 +309,8 @@ func taskbarLyricDrawX(x, available, width, progressX float32, rightAligned bool
 	return x + taskbarLyricOffset(width, available, progressX)
 }
 
+var taskbarLyricOutlineOffsets = [4]ui.Point{{X: -0.5}, {X: 0.5}, {Y: -0.5}, {Y: 0.5}}
+
 func (layout taskbarLyricLayout) draw(p *ui.Painter, r ui.Rect, dark bool, offsetY float32, rightAligned bool) {
 	if layout.text == nil {
 		return
@@ -318,7 +320,7 @@ func (layout taskbarLyricLayout) draw(p *ui.Painter, r ui.Rect, dark bool, offse
 	outline := radixGray(dark, 1).Alpha(0.8)
 	p.Clip(r, 0, func() {
 		// A fine contrasting edge remains legible on translucent taskbars.
-		for _, offset := range []ui.Point{{X: -0.5}, {X: 0.5}, {Y: -0.5}, {Y: 0.5}} {
+		for _, offset := range taskbarLyricOutlineOffsets {
 			p.TextLayout(layout.outline, x+offset.X, y+offset.Y, outline)
 		}
 		p.TextLayoutColors(layout.text, x, y, radixGray(dark, 12), layout.wordColors)
@@ -335,7 +337,7 @@ func (layout taskbarLyricLayout) draw(p *ui.Painter, r ui.Rect, dark bool, offse
 			}
 			x = taskbarLyricDrawX(r.X, r.W, w, progressX, rightAligned)
 			y += layout.originalHeight + 1
-			for _, offset := range []ui.Point{{X: -0.5}, {X: 0.5}, {Y: -0.5}, {Y: 0.5}} {
+			for _, offset := range taskbarLyricOutlineOffsets {
 				p.TextLayout(layout.secondaryOutline, x+offset.X, y+offset.Y, outline)
 			}
 			p.TextLayoutColors(layout.secondary, x, y, color, layout.secondaryWordColors)
