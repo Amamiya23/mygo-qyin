@@ -131,10 +131,13 @@ func ownedPlaylist(id int64) (*Playlist, error) {
 		return nil, err
 	}
 	total := int(number(first, "total_song_num"))
-	if len(tracks) > 0 && !(total > 0 && len(tracks) >= total || !playlistHasMore(first) && len(tracks) < 100) {
+	done := len(tracks) == 0 || total > 0 && len(tracks) >= total || !playlistHasMore(first) && len(tracks) < 100
+	if !done {
+		nextPage := 1
 		if len(tracks) == 100 && total > 100 {
 			pages := min((total-1)/100, 99)
 			type pageResult struct {
+				data   object
 				tracks []Track
 				err    error
 			}
@@ -147,8 +150,8 @@ func ownedPlaylist(id int64) (*Playlist, error) {
 					defer wg.Done()
 					sem <- struct{}{}
 					defer func() { <-sem }()
-					_, next, err := fetchPage((idx + 1) * 100)
-					results[idx] = pageResult{tracks: next, err: err}
+					data, next, err := fetchPage((idx + 1) * 100)
+					results[idx] = pageResult{data: data, tracks: next, err: err}
 				}(p)
 			}
 			wg.Wait()
@@ -156,16 +159,23 @@ func ownedPlaylist(id int64) (*Playlist, error) {
 				if res.err != nil {
 					return nil, res.err
 				}
+				nextPage++
 				if len(res.tracks) == 0 || res.tracks[0].ID == tracks[0].ID {
+					done = true
 					break
 				}
 				tracks = append(tracks, res.tracks...)
-				if len(tracks) >= total {
+				if total > 0 && len(tracks) >= total || !playlistHasMore(res.data) && len(res.tracks) < 100 {
+					done = true
+					break
+				}
+				if len(res.tracks) < 100 {
 					break
 				}
 			}
-		} else {
-			for page := 1; page < 100; page++ {
+		}
+		if !done {
+			for page := nextPage; page < 100; page++ {
 				data, next, err := fetchPage(len(tracks))
 				if err != nil {
 					return nil, err

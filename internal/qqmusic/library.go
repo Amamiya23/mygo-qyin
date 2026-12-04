@@ -187,6 +187,7 @@ func LikedIDs(uid int64) ([]int64, error) {
 	if firstCount == 0 || firstFresh == 0 {
 		return nil, errors.New("QQ 音乐喜欢歌曲列表未能完整读取")
 	}
+	offset := firstCount
 	if firstCount == 100 && total > 100 && total <= 100000 {
 		pages := (total - 1) / 100
 		type pageResult struct {
@@ -214,16 +215,19 @@ func LikedIDs(uid int64) ([]int64, error) {
 				return nil, res.err
 			}
 			fresh := appendUnique(res.tracks)
-			if !libraryMore(res.page) || number(res.page, "total_song_num") > 0 && int64(len(ids)) >= number(res.page, "total_song_num") || len(ids) >= total {
+			if !libraryMore(res.page) || number(res.page, "total_song_num") > 0 && int64(len(ids)) >= number(res.page, "total_song_num") {
 				return ids, nil
 			}
 			if res.rawCount == 0 || fresh == 0 {
 				return nil, errors.New("QQ 音乐喜欢歌曲列表未能完整读取")
 			}
+			offset += res.rawCount
+			if res.rawCount < 100 {
+				break
+			}
 		}
-		return ids, nil
 	}
-	for offset := firstCount; offset < 100000; {
+	for offset < 100000 {
 		page, tracks, rawCount, err := fetchPage(offset)
 		if err != nil {
 			return nil, err
