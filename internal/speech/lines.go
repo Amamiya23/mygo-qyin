@@ -25,13 +25,16 @@ func Lines(segs []Segment) []lyrics.Line {
 	var out []lyrics.Line
 	for _, s := range segs {
 		parts := split(s.Text)
+		counts := make([]int, len(parts))
 		total := 0
-		for _, p := range parts {
-			total += spoken(p)
+		for i, p := range parts {
+			c := spoken(p)
+			counts[i] = c
+			total += c
 		}
 		at, said := s.Start, 0
-		for _, p := range parts {
-			said += spoken(p)
+		for i, p := range parts {
+			said += counts[i]
 			end := s.Start + time.Duration(float64(s.End-s.Start)*float64(said)/float64(max(total, 1)))
 			text := strings.TrimRightFunc(p, func(r rune) bool { return strings.ContainsRune("。，、；：,.;: ", r) })
 			if text != "" {
@@ -94,7 +97,7 @@ func split(text string) []string {
 // none for punctuation and spaces.
 func spoken(text string) int {
 	n, word := 0, 0
-	for _, r := range text + " " {
+	for _, r := range text {
 		switch {
 		case unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul):
 			n++
@@ -106,5 +109,5 @@ func spoken(text string) int {
 			word++
 		}
 	}
-	return n
+	return n + (word+2)/3
 }

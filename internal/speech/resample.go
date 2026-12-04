@@ -2,59 +2,142 @@ package speech
 
 import "math"
 
+const resamplerPhases = 256
+
 // A resampler turns interleaved audio of a few channels at one rate into
 // mono at SampleRate, as the models hear it: averaged, then filtered of
 // what is above half the new rate, which would alias, by a windowed sinc.
 // It keeps what it needs of one chunk for the next, so chunks resample as
 // the whole would.
 type resampler struct {
-	ch   int
-	step float64 // the input's samples to each of the output's
-	fc   float64 // the cutoff, in cycles per input sample
-	half int     // the filter's half-width, in input samples
-	buf  []float32
-	base int64   // the input sample buf[0] is
-	t    float64 // where the next output sample is, in input samples
+	ch       int
+	step     float64 // the input's samples to each of the output's
+	fc       float64 // the cutoff, in cycles per input sample
+	half     int     // the filter's half-width, in input samples
+	taps     int     // 2 * half
+	identity bool    // true when input rate already matches SampleRate
+	// table stores resamplerPhases+1 precomputed filter phases of length taps,
+	// indexed as table[phase*taps + idx] for idx = j - (center - half + 1).
+	table []float64
+	buf   []float32
+	base  int64   // the input sample buf[0] is
+	t     float64 // where the next output sample is, in input samples
 }
 
 func newResampler(rate, channels int) *resampler {
 	step := float64(rate) / SampleRate
-	r := &resampler{ch: max(channels, 1), step: step}
+	r := &resampler{ch: max(channels, 1), step: step, identity: rate == SampleRate}
+	if r.identity {
+		return r
+	}
 	// Just under the output's Nyquist frequency, with eight of its
 	// periods on either side.
 	r.fc = 0.45 / max(step, 1)
 	r.half = int(math.Ceil(8 * max(step, 1)))
+	r.taps = 2 * r.half
+	r.table = make([]float64, (resamplerPhases+1)*r.taps)
+	for p := 0; p <= resamplerPhases; p++ {
+		frac := float64(p) / resamplerPhases
+		row := r.table[p*r.taps : (p+1)*r.taps]
+		for idx := range r.taps {
+			// j - center = idx - half + 1, so x = (center + frac) - j = frac + half - 1 - idx
+			x := frac + float64(r.half-1-idx)
+			row[idx] = r.tap(x)
+		}
+	}
 	return r
 }
 
 // push resamples in, appending what it can of the output to out.
 func (r *resampler) push(out, in []float32) []float32 {
-	for i := 0; i+r.ch <= len(in); i += r.ch {
-		var sum float32
-		for c := range r.ch {
-			sum += in[i+c]
-		}
-		r.buf = append(r.buf, sum/float32(r.ch))
+	frames := len(in) / r.ch
+	if frames == 0 {
+		return out
 	}
+	if r.identity {
+		switch r.ch {
+		case 1:
+			return append(out, in...)
+		case 2:
+			for i := 0; i+1 < len(in); i += 2 {
+				out = append(out, (in[i]+in[i+1])*0.5)
+			}
+			return out
+		default:
+			invCh := float32(1) / float32(r.ch)
+			for i := 0; i+r.ch <= len(in); i += r.ch {
+				var sum float32
+				for c := range r.ch {
+					sum += in[i+c]
+				}
+				out = append(out, sum*invCh)
+			}
+			return out
+		}
+	}
+	if cap(r.buf)-len(r.buf) < frames {
+		grown := make([]float32, len(r.buf), max(cap(r.buf)*2, len(r.buf)+frames))
+		copy(grown, r.buf)
+		r.buf = grown
+	}
+	switch r.ch {
+	case 1:
+		r.buf = append(r.buf, in...)
+	case 2:
+		for i := 0; i+1 < len(in); i += 2 {
+			r.buf = append(r.buf, (in[i]+in[i+1])*0.5)
+		}
+	default:
+		invCh := float32(1) / float32(r.ch)
+		for i := 0; i+r.ch <= len(in); i += r.ch {
+			var sum float32
+			for c := range r.ch {
+				sum += in[i+c]
+			}
+			r.buf = append(r.buf, sum*invCh)
+		}
+	}
+	half := int64(r.half)
+	taps := r.taps
+	bufLen := int64(len(r.buf))
 	for {
 		center := int64(math.Floor(r.t))
-		if center+int64(r.half) >= r.base+int64(len(r.buf)) {
+		if center+half >= r.base+bufLen {
 			break
 		}
+		frac := r.t - float64(center)
+		pf := frac * resamplerPhases
+		p0 := int(pf)
+		if p0 >= resamplerPhases {
+			p0 = resamplerPhases - 1
+		}
+		alpha := pf - float64(p0)
+		w0 := r.table[p0*taps : (p0+1)*taps]
+		w1 := r.table[(p0+1)*taps : (p0+2)*taps]
+
+		start := center - half + 1 - r.base
 		var acc, norm float64
-		for j := center - int64(r.half) + 1; j <= center+int64(r.half); j++ {
-			x := r.t - float64(j)
-			w := r.tap(x)
-			norm += w
-			if k := j - r.base; k >= 0 {
-				acc += w * float64(r.buf[k])
+		if start >= 0 {
+			src := r.buf[start : start+int64(taps)]
+			for idx := range taps {
+				w := w0[idx] + alpha*(w1[idx]-w0[idx])
+				norm += w
+				acc += w * float64(src[idx])
+			}
+		} else {
+			for idx := range taps {
+				w := w0[idx] + alpha*(w1[idx]-w0[idx])
+				norm += w
+				if k := start + int64(idx); k >= 0 {
+					acc += w * float64(r.buf[k])
+				}
 			}
 		}
 		out = append(out, float32(acc/norm))
 		r.t += r.step
 	}
 	// Drop what no output to come reaches.
-	if drop := int64(math.Floor(r.t)) - int64(r.half) - r.base; drop > 0 {
+	if drop := int64(math.Floor(r.t)) - half - r.base; drop > 0 {
 		drop = min(drop, int64(len(r.buf)))
 		r.buf = r.buf[:copy(r.buf, r.buf[drop:])]
 		r.base += drop

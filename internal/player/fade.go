@@ -146,6 +146,14 @@ func (f *fader) fade(to float64, d time.Duration, done func()) {
 		d = time.Duration(float64(d) * span)
 	}
 	f.from, f.to, f.start, f.dur = from, to, now, d
+	if from == to || d <= 0 {
+		f.apply(now)
+		f.mu.Unlock()
+		if done != nil {
+			go done()
+		}
+		return
+	}
 	f.mu.Unlock()
 	go func() {
 		tick := time.NewTicker(8 * time.Millisecond)
