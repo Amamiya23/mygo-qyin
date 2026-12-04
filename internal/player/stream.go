@@ -368,7 +368,11 @@ func (w *window) ensure(end int64) bool {
 // at returns up to n bytes from off, as far as they are in.
 func (w *window) at(off int64, n int) []byte {
 	if off < w.off || off+int64(n) > w.off+int64(len(w.b)) {
-		w.off, w.b = off, w.dl.peek(off, max(n, 32<<10))
+		want := max(n, 32<<10)
+		w.off, w.b = off, w.dl.peek(off, want)
+		if end := off + int64(len(w.b)); end < min(w.have, off+int64(want)) {
+			w.have = end
+		}
 	}
 	return w.b[off-w.off : min(int64(len(w.b)), off-w.off+int64(n))]
 }
