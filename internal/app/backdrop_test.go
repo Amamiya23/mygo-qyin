@@ -4,7 +4,10 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -202,5 +205,177 @@ func TestBackdropFlowEvolvesSmoothly(t *testing.T) {
 	}
 	if near > 6 || changed*4 < samples {
 		t.Fatalf("largest RGB change after one frame = %.0f, substantial changes after 2.5 seconds = %d/%d", near, changed, samples)
+	}
+}
+
+// High-resolution flow windows separate the low-frequency field pass from physical-pixel
+// dither and grain, preserving fine grain and dark tones without magnified noise blocks.
+func TestBackdropFlowHighResPhysicalGrain(t *testing.T) {
+	art := backdropTestArt(color.Gray{Y: 32})
+	tint := radixGray(true, 2)
+	a := newTestApp()
+	a.settings.setBackdropStyle(backdropFlow)
+	// 480x270 at 2x scale yields 960x540 physical pixels (> backdropFlowMaxDim).
+	tt := ui.NewTester(func(c *ui.Context) { a.backdrop(c, art, tint) }, 480, 270)
+	tt.SetScale(2)
+	im := tt.Image()
+
+	if a.backdropCache.flow == nil {
+		t.Fatal("high-resolution flow did not use the separated low-resolution field pass")
+	}
+	if fw, fh := a.backdropCache.flow.Size(); fw != backdropFlowMaxDim || fh != 360 {
+		t.Fatalf("flow field size = %dx%d, want %dx360", fw, fh, backdropFlowMaxDim)
+	}
+	if cw, ch := a.backdropCache.canvas.Size(); cw != 960 || ch != 540 {
+		t.Fatalf("flow composite canvas size = %dx%d, want 960x540", cw, ch)
+	}
+
+	y, x := im.Bounds().Dy()/2, im.Bounds().Dx()/2
+	var levels [256]bool
+	for i := x - 30; i < x+30; i++ {
+		levels[im.RGBAAt(i, y).R] = true
+	}
+	count := 0
+	for _, present := range levels {
+		if present {
+			count++
+		}
+	}
+	if count < 4 {
+		t.Fatalf("high-res flat cover produced only %d red levels along a row", count)
+	}
+
+	// Magnified low-resolution grain produces long runs of identical adjacent pixels.
+	sameAdj, totalAdj := 0, 0
+	for yy := y - 40; yy < y+40; yy++ {
+		for xx := x - 100; xx < x+100; xx++ {
+			if im.RGBAAt(xx, yy).R == im.RGBAAt(xx+1, yy).R {
+				sameAdj++
+			}
+			totalAdj++
+		}
+	}
+	if ratio := float64(sameAdj) / float64(totalAdj); ratio > 0.35 {
+		t.Fatalf("adjacent identical red ratio = %.3f, want <= 0.35 (magnified grain detected)", ratio)
+	}
+
+	tt.Frame()
+	redrawn := tt.Image()
+	for i := x - 30; i < x+30; i++ {
+		if im.RGBAAt(i, y) != redrawn.RGBAAt(i, y) {
+			t.Fatalf("high-res grain changed on redraw at (%d, %d)", i, y)
+		}
+	}
+
+	// Compare low-frequency center tone against single-pass full-resolution drawFlow.
+	ref := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+			cw, ch := int(math.Ceil(float64(r.W*p.Scale()))), int(math.Ceil(float64(r.H*p.Scale())))
+			cv := ui.NewCanvas(cw, ch)
+			cv.Draw(p, func(cp *ui.Painter) {
+				drawFlow(cp, ui.Rect{W: float32(cw), H: float32(ch)}, art, tint, 0)
+			})
+			p.Image(cv.Bitmap(), r, ui.FillBox)
+		})
+	}, 480, 270)
+	ref.SetScale(2)
+	refImg := ref.Image()
+	box := image.Rect(x-60, y-40, x+60, y+40)
+	gr, gg, gb := backdropMeanRGB(im, box)
+	rr, rg, rb := backdropMeanRGB(refImg, box)
+	if math.Abs(gr-rr) > 1.0/255 || math.Abs(gg-rg) > 1.0/255 || math.Abs(gb-rb) > 1.0/255 {
+		t.Fatalf("high-res mean RGB=(%.4f, %.4f, %.4f) drifted from single-pass ref=(%.4f, %.4f, %.4f)", gr, gg, gb, rr, rg, rb)
+	}
+}
+
+// With NM_FRAMES set, saves side-by-side 1920x1080 (960x540 @2x) crops comparing
+// single-pass full-resolution flow against the two-pass separated flow backdrop.
+func TestBackdropFlowHighResFrames(t *testing.T) {
+	dir := os.Getenv("NM_FRAMES")
+	if dir == "" {
+		t.Skip("set NM_FRAMES to save high-resolution flow comparison frames")
+	}
+	tint := radixGray(true, 2)
+	grad := image.NewRGBA(image.Rect(0, 0, 96, 96))
+	for y := range 96 {
+		for x := range 96 {
+			grad.SetRGBA(x, y, color.RGBA{uint8(18 + x/2), uint8(22 + y/3), uint8(45 + (95-x)/2), 255})
+		}
+	}
+	cases := []struct {
+		name string
+		art  *artwork
+	}{
+		{"flow_1080p_dark_gray", backdropTestArt(color.Gray{Y: 32})},
+		{"flow_1080p_dark_gradient", &artwork{backdrop: ui.NewBitmap(blurImage(grad))}},
+	}
+	for _, tc := range cases {
+		a := newTestApp()
+		a.settings.setBackdropStyle(backdropFlow)
+		twoPass := ui.NewTester(func(c *ui.Context) { a.backdrop(c, tc.art, tint) }, 960, 540)
+		twoPass.SetScale(2)
+		got := twoPass.Image()
+
+		ref := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+				cw, ch := int(math.Ceil(float64(r.W*p.Scale()))), int(math.Ceil(float64(r.H*p.Scale())))
+				cv := ui.NewCanvas(cw, ch)
+				cv.Draw(p, func(cp *ui.Painter) {
+					drawFlow(cp, ui.Rect{W: float32(cw), H: float32(ch)}, tc.art, tint, 0)
+				})
+				p.Image(cv.Bitmap(), r, ui.FillBox)
+			})
+		}, 960, 540)
+		ref.SetScale(2)
+		want := ref.Image()
+
+		const cropW, cropH, zoom, gap = 160, 160, 3, 12
+		tileW, tileH := cropW*zoom, cropH*zoom
+		out := image.NewRGBA(image.Rect(0, 0, 2*tileW+3*gap, 2*tileH+3*gap))
+		draw.Draw(out, out.Bounds(), image.NewUniform(color.RGBA{20, 20, 20, 255}), image.Point{}, draw.Src)
+		for idx, im := range []*image.RGBA{want, got} {
+			cx, cy := im.Bounds().Dx()/2-cropW/2, im.Bounds().Dy()/2-cropH/2
+			minV, maxV := uint8(255), uint8(0)
+			for y := range cropH {
+				for x := range cropW {
+					p := im.RGBAAt(cx+x, cy+y)
+					minV = min(minV, p.R, p.G, p.B)
+					maxV = max(maxV, p.R, p.G, p.B)
+				}
+			}
+			span := float64(max(1, int(maxV)-int(minV)))
+			ox := gap + idx*(tileW+gap)
+			for y := range cropH {
+				for x := range cropW {
+					p := im.RGBAAt(cx+x, cy+y)
+					ep := color.RGBA{
+						R: uint8(math.Round(float64(p.R-minV) / span * 255)),
+						G: uint8(math.Round(float64(p.G-minV) / span * 255)),
+						B: uint8(math.Round(float64(p.B-minV) / span * 255)),
+						A: 255,
+					}
+					for dy := range zoom {
+						for dx := range zoom {
+							out.SetRGBA(ox+x*zoom+dx, gap+y*zoom+dy, p)
+							out.SetRGBA(ox+x*zoom+dx, 2*gap+tileH+y*zoom+dy, ep)
+						}
+					}
+				}
+			}
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, tc.name+"_compare.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, out); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
