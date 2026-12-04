@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -111,32 +113,163 @@ func PlaylistDetail(id int64) (*Playlist, error) {
 	return p, nil
 }
 
+func shrinkAtomicInt64(v *atomic.Int64, limit int64) {
+	for {
+		cur := v.Load()
+		if limit >= cur {
+			return
+		}
+		if v.CompareAndSwap(cur, limit) {
+			return
+		}
+	}
+}
+
 // Private owned playlists can return a successful empty shell from the public CGI.
 func ownedPlaylist(id int64) (*Playlist, error) {
 	s := sessionSnapshot()
-	var first object
-	var tracks []Track
-	total := 0
-	for page := 0; page < 100; page++ {
+	fetchPage := func(ctx context.Context, begin int) (object, []Track, int, error) {
 		var data object
-		if err := rpc("music.srfDissInfo.DissInfo", "CgiGetDiss", map[string]any{"disstid": id, "dirid": 0, "tag": true, "song_begin": len(tracks), "song_num": 100, "userinfo": true, "orderlist": true, "enc_host_uin": s.EncryptUin}, &data); err != nil {
-			return nil, err
+		if err := rpcWithCommContext(ctx, "music.srfDissInfo.DissInfo", "CgiGetDiss", map[string]any{"disstid": id, "dirid": 0, "tag": true, "song_begin": begin, "song_num": 100, "userinfo": true, "orderlist": true, "enc_host_uin": s.EncryptUin}, &data, nil, nil); err != nil {
+			return nil, nil, 0, err
 		}
 		entries, err := playlistSongEntries(data, "music.srfDissInfo.DissInfo", "CgiGetDiss")
 		if err != nil {
-			return nil, err
+			return nil, nil, 0, err
 		}
-		if page == 0 {
-			first = data
-			total = int(number(data, "total_song_num"))
+		return data, convertTracks(entries), len(entries), nil
+	}
+	first, firstTracks, firstCount, err := fetchPage(context.Background(), 0)
+	if err != nil {
+		return nil, err
+	}
+	total := int(number(first, "total_song_num"))
+	capHint := len(firstTracks)
+	if total > capHint && total <= 10000 {
+		capHint = total
+	}
+	tracks := make([]Track, 0, capHint)
+	seen := make(map[int64]bool, capHint)
+	appendUnique := func(src []Track) {
+		for _, tr := range src {
+			if !seen[tr.ID] {
+				seen[tr.ID] = true
+				tracks = append(tracks, tr)
+			}
 		}
-		next := convertTracks(entries)
-		if len(next) == 0 || len(tracks) > 0 && next[0].ID == tracks[0].ID {
-			break
+	}
+	appendUnique(firstTracks)
+	var firstID int64
+	if len(tracks) > 0 {
+		firstID = tracks[0].ID
+	}
+	offset := firstCount
+	done := firstCount == 0 || total > 0 && offset >= total || !playlistHasMore(first) && firstCount < 100
+	if !done {
+		nextPage := 1
+		if firstCount == 100 && total > 100 {
+			pages := min((total-1)/100, 99)
+			type pageResult struct {
+				data     object
+				tracks   []Track
+				rawCount int
+				err      error
+				fetched  bool
+			}
+			results := make([]pageResult, pages)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var nextIdx atomic.Int64
+			var stopPage atomic.Int64
+			stopPage.Store(int64(pages))
+			var errMu sync.Mutex
+			var firstErr error
+			recordErr := func(err error) {
+				if err == nil || errors.Is(err, context.Canceled) {
+					return
+				}
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				errMu.Unlock()
+			}
+			workers := min(pages, 4)
+			var wg sync.WaitGroup
+			for range workers {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for {
+						idx := int(nextIdx.Add(1) - 1)
+						if idx >= pages || int64(idx) >= stopPage.Load() || ctx.Err() != nil {
+							return
+						}
+						data, next, rawCount, err := fetchPage(ctx, (idx+1)*100)
+						results[idx] = pageResult{data: data, tracks: next, rawCount: rawCount, err: err, fetched: true}
+						if err != nil {
+							recordErr(err)
+							shrinkAtomicInt64(&stopPage, int64(idx))
+							cancel()
+							return
+						}
+						if rawCount < 100 || !playlistHasMore(data) {
+							shrinkAtomicInt64(&stopPage, int64(idx+1))
+						}
+					}
+				}()
+			}
+			wg.Wait()
+			for _, res := range results {
+				if !res.fetched {
+					if firstErr != nil {
+						return nil, firstErr
+					}
+					break
+				}
+				if res.err != nil {
+					if errors.Is(res.err, context.Canceled) && firstErr != nil {
+						return nil, firstErr
+					}
+					return nil, res.err
+				}
+				nextPage++
+				if res.rawCount == 0 || (len(res.tracks) > 0 && firstID != 0 && res.tracks[0].ID == firstID) {
+					done = true
+					break
+				}
+				appendUnique(res.tracks)
+				if firstID == 0 && len(tracks) > 0 {
+					firstID = tracks[0].ID
+				}
+				offset += res.rawCount
+				if total > 0 && offset >= total || !playlistHasMore(res.data) && res.rawCount < 100 {
+					done = true
+					break
+				}
+				if res.rawCount < 100 {
+					break
+				}
+			}
 		}
-		tracks = append(tracks, next...)
-		if total > 0 && len(tracks) >= total || !playlistHasMore(data) && len(next) < 100 {
-			break
+		if !done {
+			for page := nextPage; page < 100; page++ {
+				data, next, rawCount, err := fetchPage(context.Background(), offset)
+				if err != nil {
+					return nil, err
+				}
+				if rawCount == 0 || (len(next) > 0 && firstID != 0 && next[0].ID == firstID) {
+					break
+				}
+				appendUnique(next)
+				if firstID == 0 && len(tracks) > 0 {
+					firstID = tracks[0].ID
+				}
+				offset += rawCount
+				if total > 0 && offset >= total || !playlistHasMore(data) && rawCount < 100 {
+					break
+				}
+			}
 		}
 	}
 	info := obj(first["dirinfo"])

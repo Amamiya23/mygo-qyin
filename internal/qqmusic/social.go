@@ -59,7 +59,27 @@ func ThreadComments(thread string, offset, limit int) (*Comments, error) {
 			return nil, errors.New("QQ 评论分页游标已失效，请重新打开评论")
 		}
 	}
-	data, err := readCommentPage(thread, limit, cursor, false)
+	var (
+		data    *commentResponse
+		hotData *commentResponse
+		err     error
+		hotErr  error
+	)
+	if offset == 0 {
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			data, err = readCommentPage(thread, limit, cursor, false)
+		}()
+		go func() {
+			defer wg.Done()
+			hotData, hotErr = readCommentPage(thread, limit, commentCursor{}, true)
+		}()
+		wg.Wait()
+	} else {
+		data, err = readCommentPage(thread, limit, cursor, false)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -69,11 +89,10 @@ func ThreadComments(thread string, offset, limit int) (*Comments, error) {
 	}
 	result := &Comments{Total: data.CommentList.Total, Latest: latest}
 	if offset == 0 {
-		hot, err := readCommentPage(thread, limit, commentCursor{}, true)
-		if err != nil {
-			return nil, err
+		if hotErr != nil {
+			return nil, hotErr
 		}
-		result.Hot, err = decodeComments(hot)
+		result.Hot, err = decodeComments(hotData)
 		if err != nil {
 			return nil, err
 		}
