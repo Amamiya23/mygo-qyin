@@ -97,11 +97,26 @@ func coverAt(p vec2, size vec2) vec3 {
 	return image0Sample(clamp((p + vec2(0.5))*size, vec2(0.5), size - vec2(0.5))).rgb
 }
 
-func glow(p vec2, size vec2, t float, phase float) vec3 {
+func glow(p vec2, t float, phase float) float {
 	center := vec2(0.35*sin(0.36*t + phase), 0.28*sin(0.29*t + 2.0*phase))
 	d := (p - center) / vec2(0.33, 0.39)
-	color := coverAt(rotate(vec2(0.32, 0), phase + 0.22*t), size)
-	return color * (0.55 * exp(-dot(d, d)))
+	return exp(-dot(d, d))
+}
+
+// Rodrigues rotation around the neutral (1, 1, 1) axis leaves grays unchanged.
+func rotateHue(c vec3, angle float) vec3 {
+	gray := vec3(dot(c, vec3(1.0 / 3.0)))
+	return gray + (c - gray)*cos(angle) + (c.yzx - c.zxy)*(0.5773502692*sin(angle))
+}
+
+// Scale all chroma channels together to keep the hue and luma inside the gamut.
+func fitChroma(mid vec3, delta vec3, vivid float) vec3 {
+	floorColor := max(Base*0.50, mid*0.38) * vivid
+	ceilColor := mix(vec3(1.0), vec3(0.88), vivid)
+	down := (mid - floorColor) / max(-delta, vec3(0.0001))
+	up := (ceilColor - mid) / max(delta, vec3(0.0001))
+	k := min(down, up)
+	return mid + min(1.0, min(k.r, min(k.g, k.b)))*delta
 }
 
 func Fragment(dst vec4, pos vec2) vec4 {
@@ -113,15 +128,42 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		p := uv - vec2(0.5)
 		warp := 0.09 * vec2(sin(4.0*p.y + 0.34*t), cos(4.0*p.x - 0.31*t))
 		base := coverAt(rotate(0.91*p + warp, 0.23*t), size)
+		a := glow(p, t, 0.3)
+		b := glow(p, t, 2.4)
+		d := glow(p, t, 4.5)
+		poolWeight := a + b + d
+		lumField := 1.0 - (1.0-a)*(1.0-b)*(1.0-d)
+		sweep := 0.22*t
+		warm := coverAt(rotate(vec2(0.32, 0), 0.3 + sweep), size)
+		anchor := coverAt(rotate(vec2(0.32, 0), 2.4 + sweep), size)
+		cool := coverAt(rotate(vec2(0.32, 0), 4.5 + sweep), size)
 		// Screen the moving lights over the cover before compressing highlights.
-		a := glow(p, size, t, 0.3)
-		b := glow(p, size, t, 2.4)
-		d := glow(p, size, t, 4.5)
 		one := vec3(1)
-		cover := one - (one-base)*(one-a)*(one-b)*(one-d)
-		luma := dot(cover, vec3(0.2126, 0.7152, 0.0722))
+		cover := one - (one-base)*(one-0.55*a*warm)*(one-0.55*b*anchor)*(one-0.55*d*cool)
+
+		lumaWeights := vec3(0.2126, 0.7152, 0.0722)
+		luma := dot(cover, lumaWeights)
+		delta := cover - vec3(luma)
+		maxC := max(cover.r, max(cover.g, cover.b))
+		minC := min(cover.r, min(cover.g, cover.b))
+		chroma := maxC - minC
+		sat := chroma / max(maxC, 0.001)
+		// Soft-knee detector: leaves normal covers identical to the original and engages smoothly on vivid neon areas.
+		vivid := smoothstep(0.34, 0.88, chroma) * smoothstep(0.38, 0.85, sat)
+		green := max(cover.g - max(0.65*cover.r, 0.85*cover.b), 0.0)
+		yellow := max(min(cover.r, cover.g) - cover.b, 0.0)
+		harsh := (0.65*green + 0.50*yellow) * vivid
+		// Restrain glare and sculpt light pools only where vivid colors would otherwise look harsh or flat.
+		glare := vivid * smoothstep(0.25, 0.85, luma)
+		restraint := 1.0 - 0.24*glare - 0.14*harsh*luma
+		shadow := (1.0 - lumField) * (1.0 - luma*luma*(1.0 - 0.65*vivid))
 		tone := 0.44 * luma * (1.45 - 0.45*luma)
-		c = Base + vec3(tone) + 0.88*(cover - vec3(luma))
+		tone *= restraint * (1.0 - 0.42*vivid*shadow)
+		gain := 0.88 / (1.0 + 1.50*vivid + 1.05*harsh)
+		angle := vivid * mix(-0.15, (0.18*a - 0.23*d) / max(poolWeight, 0.001), lumField)
+		delta = rotateHue(delta, angle)
+		delta -= vec3(dot(delta, lumaWeights))
+		c = fitChroma(Base + vec3(tone), gain*delta, vivid)
 	}
 	c = mix(c, Shade.rgb, Shade.a * smoothstep(0.62, 1.0, uv.y))
 	c = mix(c, Shade.rgb, 0.06 * smoothstep(0.25, 0.75, length(uv - vec2(0.5))))
