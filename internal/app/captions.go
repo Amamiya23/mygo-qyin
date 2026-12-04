@@ -280,30 +280,38 @@ func releaseRecognizer() {
 // transcribe writes down the episode playing from from up to until, on a
 // goroutine.
 func (a *app) transcribe(program int64, from, until time.Duration) {
-	src, err := a.pl.OpenAudio()
+	openAudio, releaseAudio, err := a.pl.ShareAudio()
 	if err != nil {
-		return
-	}
-	if err := src.SetPosition(int64(from.Seconds() * float64(src.SampleRate()))); err != nil {
-		src.Close()
 		return
 	}
 	dir, err := modelDir()
 	if err != nil {
-		src.Close()
+		releaseAudio()
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &captionWork{program: program, from: from, until: until, at: from, cancel: cancel}
 	a.captions.work = w
 	go func() {
+		defer releaseAudio()
+		if ctx.Err() != nil {
+			return
+		}
+		src, err := openAudio()
+		if err != nil {
+			a.post(func() { a.captionDone(w, err, ctx.Err() != nil) })
+			return
+		}
 		defer src.Close()
+		if err := src.SetPosition(int64(from.Seconds() * float64(src.SampleRate()))); err != nil {
+			a.post(func() { a.captionDone(w, err, ctx.Err() != nil) })
+			return
+		}
 		recognizer.Lock()
 		defer recognizer.Unlock()
 		if ctx.Err() != nil {
 			return
 		}
-		var err error
 		if recognizer.t == nil {
 			recognizer.t, err = newTranscriber(dir)
 		}
@@ -324,7 +332,14 @@ func (a *app) captionSaid(w *captionWork, s speech.Segment) {
 	if w.program != cs.program || cs.tr == nil {
 		return
 	}
-	cs.tr.Segments = addSegment(cs.tr.Segments, s)
+	prev := cs.tr.Segments
+	appendOnly := len(prev) == 0 || s.Start >= prev[len(prev)-1].End
+	next := addSegment(prev, s)
+	cs.tr.Segments = next
+	if appendOnly && len(next) == len(prev)+1 {
+		cs.lines = append(cs.lines, speech.Lines([]speech.Segment{s})...)
+		return
+	}
 	cs.lines = speech.Lines(cs.tr.Segments)
 }
 
@@ -439,11 +454,26 @@ func (a *app) transcriptWrite() func() {
 		return nil
 	}
 	return func() {
-		if os.MkdirAll(filepath.Dir(path), 0o755) == nil {
-			tmp := path + ".tmp"
-			if os.WriteFile(tmp, b, 0o644) == nil {
-				os.Rename(tmp, path)
-			}
+		dir := filepath.Dir(path)
+		if os.MkdirAll(dir, 0o755) != nil {
+			return
+		}
+		tmp, err := os.CreateTemp(dir, "transcript-*.tmp")
+		if err != nil {
+			return
+		}
+		tmpPath := tmp.Name()
+		if _, err := tmp.Write(b); err != nil {
+			tmp.Close()
+			os.Remove(tmpPath)
+			return
+		}
+		if err := tmp.Close(); err != nil {
+			os.Remove(tmpPath)
+			return
+		}
+		if os.Rename(tmpPath, path) != nil {
+			os.Remove(tmpPath)
 		}
 	}
 }
