@@ -234,17 +234,90 @@ func partitaRows(l *lyrics.Line, h float32) []partitaRow {
 	return rows
 }
 
+type partitaLayoutKey struct {
+	at     time.Duration
+	first  *lyrics.Word
+	count  int
+	size   float32
+	height float32
+	family string
+}
+
+type partitaLayout struct {
+	fontSize float32
+	rows     []partitaRow
+	shapes   [][]wordShape
+}
+
+type partitaLayoutEntry struct {
+	key    partitaLayoutKey
+	layout partitaLayout
+}
+
+type partitaLayoutCache struct {
+	entries [stageCacheLimit]partitaLayoutEntry
+	count   int
+}
+
+func (cache *partitaLayoutCache) get(c *ui.Context, l *lyrics.Line, f, h float32, family string) partitaLayout {
+	var first *lyrics.Word
+	if len(l.Words) > 0 {
+		first = &l.Words[0]
+	}
+	key := partitaLayoutKey{at: l.At, first: first, count: len(l.Words), size: f, height: h, family: family}
+	for i := 0; i < cache.count; i++ {
+		if cache.entries[i].key == key {
+			entry := cache.entries[i]
+			copy(cache.entries[1:i+1], cache.entries[:i])
+			cache.entries[0] = entry
+			return entry.layout
+		}
+	}
+	rows := partitaRows(l, h)
+	fontSize := f
+	if wordsLength(l.Words) > 40 {
+		fontSize *= 0.8
+	}
+	fontSize *= 0.8
+	allShapes := make([][]wordShape, len(rows))
+	for ri, row := range rows {
+		words := l.Words[row.from:row.to]
+		shapes := make([]wordShape, len(words))
+		widths := make([]float32, len(words))
+		seed := float64(words[0].Start/time.Millisecond) / 1000
+		for i, w := range words {
+			widths[i], _ = c.MeasureText(0, ui.Span{Text: w.Text, Font: family, Size: fontSize, Weight: 800})
+			ws := seed + float64(i)*7.13
+			shapes[i] = wordShape{
+				x:      (lineRandom(ws, 1) - 0.5) * 12,
+				y:      (lineRandom(ws, 2) - 0.5) * 12,
+				rotate: (lineRandom(ws, 3) - 0.5) * 6,
+				scale:  row.scale,
+				drift:  (lineRandom(ws, 8) - 0.5) * 20,
+			}
+		}
+		spaceWords(shapes, widths, fontSize*0.1)
+		shapes[len(shapes)-1].margin = 0
+		shapes[len(shapes)-1].last = ri == len(rows)-1
+		allShapes[ri] = shapes
+	}
+	layout := partitaLayout{fontSize: fontSize, rows: rows, shapes: allShapes}
+	copy(cache.entries[1:], cache.entries[:stageCacheLimit-1])
+	cache.entries[0] = partitaLayoutEntry{key: key, layout: layout}
+	cache.count = min(cache.count+1, stageCacheLimit)
+	return layout
+}
+
 // partitaLine shows l on 云阶 as it is at pos: its rows stacked in the
 // middle, each sliding in from the side of its guide as its first word is
 // due, the words in it springing in as classic's do. The whole line is at
 // opacity fade, swelling a little as it goes.
 func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h, fade float32, accent ui.Color) {
 	const lookahead = 80 * time.Millisecond
-	rows := partitaRows(l, h)
-	if wordsLength(l.Words) > 40 {
-		f *= 0.8
-	}
-	f *= 0.8
+	cache := ui.Local(c.Root(), "stage-partita-layouts", func() partitaLayoutCache { return partitaLayoutCache{} })
+	layout := cache.get(c, l, f, h, a.lyricsFamily(c))
+	rows := layout.rows
+	f = layout.fontSize
 	grow := 1 + 0.05*(1-fade)
 	ui.Column(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().
 		Opacity(fade).Scale(grow, grow).PassThrough().Children(func() {
@@ -271,24 +344,7 @@ func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h
 				color, alpha = accent, 1
 			}
 
-			shapes := make([]wordShape, len(words))
-			widths := make([]float32, len(words))
-			seed := float64(words[0].Start/time.Millisecond) / 1000
-			for i, w := range words {
-				widths[i], _ = c.MeasureText(0, ui.Span{Text: w.Text, Font: a.lyricsFamily(c), Size: f, Weight: 800})
-				ws := seed + float64(i)*7.13
-				shapes[i] = wordShape{
-					x:      (lineRandom(ws, 1) - 0.5) * 12,
-					y:      (lineRandom(ws, 2) - 0.5) * 12,
-					rotate: (lineRandom(ws, 3) - 0.5) * 6,
-					scale:  row.scale,
-					drift:  (lineRandom(ws, 8) - 0.5) * 20,
-				}
-			}
-			spaceWords(shapes, widths, f*0.1)
-			shapes[len(shapes)-1].margin = 0
-			shapes[len(shapes)-1].last = ri == len(rows)-1
-
+			shapes := layout.shapes[ri]
 			pad := f * (row.scale*1.4 - 1) / 2
 			ui.Row(c.Key(ri)).AlignItems(ui.Center).Padding(3, 8).Margin(max(0, pad), 0, max(0, pad)+10, 0).
 				Translate(x, row.y).Scale(scale, scale).Opacity(opacity).
@@ -397,14 +453,43 @@ func splitParts(words []lyrics.Word, units [][2]int, n int) []tiltPart {
 	return append(parts, tiltPart{from: units[from][0], to: units[len(units)-1][1]})
 }
 
-// tiltLine shows l on 倾诉 as it is at pos, its parts one under another in
-// the middle of the stage, w wide: each rises in as it is due, its
-// characters fading in one after another, swelling as each is sung and
-// staying a little larger. The leaning part is lighter, spaced wider, in
-// the accent, its characters up and down by turns. The whole line is at
-// opacity fade, rising a little as it goes; with sparks, each word throws
-// them as it is sung.
-func tiltLine(c *ui.Context, l *lyrics.Line, pos time.Duration, w, fade float32, accent ui.Color, sparks bool, family string) {
+type tiltLayoutKey struct {
+	at     time.Duration
+	first  *lyrics.Word
+	count  int
+	width  float32
+	family string
+}
+
+type tiltLayout struct {
+	size  float32
+	parts []tiltPart
+}
+
+type tiltLayoutEntry struct {
+	key    tiltLayoutKey
+	layout tiltLayout
+}
+
+type tiltLayoutCache struct {
+	entries [stageCacheLimit]tiltLayoutEntry
+	count   int
+}
+
+func (cache *tiltLayoutCache) get(c *ui.Context, l *lyrics.Line, w float32, family string) tiltLayout {
+	var first *lyrics.Word
+	if len(l.Words) > 0 {
+		first = &l.Words[0]
+	}
+	key := tiltLayoutKey{at: l.At, first: first, count: len(l.Words), width: w, family: family}
+	for i := 0; i < cache.count; i++ {
+		if cache.entries[i].key == key {
+			entry := cache.entries[i]
+			copy(cache.entries[1:i+1], cache.entries[:i])
+			cache.entries[0] = entry
+			return entry.layout
+		}
+	}
 	size := min(w*0.06875, 90)
 	avail := w * 0.85
 	style := func(p tiltPart) (weight int, spacing float32) {
@@ -415,11 +500,11 @@ func tiltLine(c *ui.Context, l *lyrics.Line, pos time.Duration, w, fade float32,
 	}
 	width := func(p tiltPart) float32 {
 		weight, spacing := style(p)
-		text := ""
-		for _, w := range l.Words[p.from:p.to] {
-			text += w.Text
+		var b strings.Builder
+		for _, word := range l.Words[p.from:p.to] {
+			b.WriteString(word.Text)
 		}
-		text = strings.TrimSpace(text)
+		text := strings.TrimSpace(b.String())
 		tw, _ := c.MeasureText(0, ui.Span{Text: text, Font: family, Size: size, Weight: weight})
 		return tw + float32(utf8.RuneCountInString(text))*size*spacing
 	}
@@ -430,10 +515,38 @@ func tiltLine(c *ui.Context, l *lyrics.Line, pos time.Duration, w, fade float32,
 		}
 		return m
 	}
-	parts := tiltParts(l, func(parts []tiltPart) bool { return widest(parts) <= avail })
-	if m := widest(parts); m > avail {
+	var measured float32
+	var measuredParts []tiltPart
+	parts := tiltParts(l, func(parts []tiltPart) bool {
+		measured = widest(parts)
+		measuredParts = parts
+		return measured <= avail
+	})
+	m := measured
+	if len(measuredParts) != len(parts) || (len(parts) > 0 && &measuredParts[0] != &parts[0]) {
+		m = widest(parts)
+	}
+	if m > avail {
 		size *= max(0.5, avail/m)
 	}
+	layout := tiltLayout{size: size, parts: parts}
+	copy(cache.entries[1:], cache.entries[:stageCacheLimit-1])
+	cache.entries[0] = tiltLayoutEntry{key: key, layout: layout}
+	cache.count = min(cache.count+1, stageCacheLimit)
+	return layout
+}
+
+// tiltLine shows l on 倾诉 as it is at pos, its parts one under another in
+// the middle of the stage, w wide: each rises in as it is due, its
+// characters fading in one after another, swelling as each is sung and
+// staying a little larger. The leaning part is lighter, spaced wider, in
+// the accent, its characters up and down by turns. The whole line is at
+// opacity fade, rising a little as it goes; with sparks, each word throws
+// them as it is sung.
+func tiltLine(c *ui.Context, l *lyrics.Line, pos time.Duration, w, fade float32, accent ui.Color, sparks bool, family string) {
+	cache := ui.Local(c.Root(), "stage-tilt-layouts", func() tiltLayoutCache { return tiltLayoutCache{} })
+	layout := cache.get(c, l, w, family)
+	size, parts := layout.size, layout.parts
 
 	ui.Column(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(14).
 		Translate(0, -12*(1-fade)).Opacity(fade).PassThrough().Children(func() {

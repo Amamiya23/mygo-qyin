@@ -50,6 +50,52 @@ func easeOutCubic(t float32) float32 {
 	return 1 - (1-t)*(1-t)*(1-t)
 }
 
+const stageCacheLimit = 4
+
+type stageClassicKey struct {
+	at     time.Duration
+	first  *lyrics.Word
+	count  int
+	size   float32
+	family string
+}
+
+type stageClassicEntry struct {
+	key    stageClassicKey
+	shapes []wordShape
+}
+
+type stageClassicCache struct {
+	entries [stageCacheLimit]stageClassicEntry
+	count   int
+}
+
+func (cache *stageClassicCache) get(c *ui.Context, l *lyrics.Line, f float32, family string) []wordShape {
+	var first *lyrics.Word
+	if len(l.Words) > 0 {
+		first = &l.Words[0]
+	}
+	key := stageClassicKey{at: l.At, first: first, count: len(l.Words), size: f, family: family}
+	for i := 0; i < cache.count; i++ {
+		if cache.entries[i].key == key {
+			entry := cache.entries[i]
+			copy(cache.entries[1:i+1], cache.entries[:i])
+			cache.entries[0] = entry
+			return entry.shapes
+		}
+	}
+	shapes := stageShapes(c, l, f, family)
+	copy(cache.entries[1:], cache.entries[:stageCacheLimit-1])
+	cache.entries[0] = stageClassicEntry{key: key, shapes: shapes}
+	cache.count = min(cache.count+1, stageCacheLimit)
+	return shapes
+}
+
+func cachedStageShapes(c *ui.Context, l *lyrics.Line, f float32, family string) []wordShape {
+	cache := ui.Local(c.Root(), "stage-classic-layouts", func() stageClassicCache { return stageClassicCache{} })
+	return cache.get(c, l, f, family)
+}
+
 // stageShapes lays out the words of a line at font size f.
 func stageShapes(c *ui.Context, l *lyrics.Line, f float32, family string) []wordShape {
 	seed := float64(l.At / time.Millisecond)
@@ -179,7 +225,7 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.
 			switch {
 			case pos >= start && pos < max(start+700*time.Millisecond, end+900*time.Millisecond):
 				// Springing in, filling, or its glow fading.
-				c.AnimationFrame()
+				c.After(time.Second / 60)
 				return
 			case pos >= end && pos < end+5*time.Second:
 				drifting = true
@@ -207,10 +253,11 @@ func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, 
 		return
 	}
 	seed := float64(l.At / time.Millisecond)
-	shapes := stageShapes(c, l, f, a.lyricsFamily(c))
+	family := a.lyricsFamily(c)
+	shapes := cachedStageShapes(c, l, f, family)
 	// Where the line sits: to one side or the middle, a little up or down.
-	justify := []ui.Align{ui.Start, ui.Center, ui.End}[int(seed)%3]
-	lift := []float32{-0.14, 0, 0.12}[int(seed*2)%3] * h
+	justify := [3]ui.Align{ui.Start, ui.Center, ui.End}[int(seed)%3]
+	lift := [3]float32{-0.14, 0, 0.12}[int(seed*2)%3] * h
 
 	ui.Row(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Padding(0, w*0.1).
 		Wrap().Justify(justify).AlignContent(ui.Center).AlignItems(ui.Center).Translate(0, lift).
