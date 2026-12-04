@@ -351,18 +351,12 @@ func (a *app) trackRowsWithKey(c *ui.Context, key any, state *listScrollState, t
 	p := a.pal
 	cur := a.pl.Current()
 	current := -1
-	if cur != nil && len(tracks) > 0 {
-		first := &tracks[0]
-		if state.cachedCurInit && state.cachedFirst == first && state.cachedLen == len(tracks) && state.cachedCurID == cur.ID {
-			current = state.cachedCurIdx
-		} else {
-			for i := range tracks {
-				if tracks[i].ID == cur.ID {
-					current = i
-					break
-				}
+	if cur != nil {
+		for i := range tracks {
+			if tracks[i].ID == cur.ID {
+				current = i
+				break
 			}
-			state.cachedFirst, state.cachedLen, state.cachedCurID, state.cachedCurIdx, state.cachedCurInit = first, len(tracks), cur.ID, current, true
 		}
 	}
 	// Geometry and offset come from the same committed frame. Any measured

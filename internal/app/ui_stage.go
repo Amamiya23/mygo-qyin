@@ -225,7 +225,7 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.
 			switch {
 			case pos >= start && pos < max(start+700*time.Millisecond, end+900*time.Millisecond):
 				// Springing in, filling, or its glow fading.
-				c.After(time.Second / 60)
+				c.AnimationFrame()
 				return
 			case pos >= end && pos < end+5*time.Second:
 				drifting = true

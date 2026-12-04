@@ -14,14 +14,9 @@ const trackRowHeight = 54
 // when a page is hidden or the listener switches between collection tabs.
 type listScrollState struct {
 	ui.ListState
-	scroll        ui.ScrollState
-	locating      int64
-	target        float32
-	cachedFirst   *qqmusic.Track
-	cachedLen     int
-	cachedCurID   int64
-	cachedCurIdx  int
-	cachedCurInit bool
+	scroll   ui.ScrollState
+	locating int64
+	target   float32
 }
 
 func (a *app) locateTrackButton(c *ui.Context, state *listScrollState, current *qqmusic.Track, currentIndex int, currentTop, scrollY float32, measured bool) {
