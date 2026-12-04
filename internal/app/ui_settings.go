@@ -2,11 +2,14 @@ package app
 
 import (
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+var cachedFontFamilies = sync.OnceValue(ui.FontFamilies)
 
 // openSettings uses a separate window on macOS and the main navigation elsewhere.
 func (a *app) openSettings() {
@@ -284,7 +287,7 @@ func (a *app) settingsContent(c *ui.Context) {
 	group("歌词", func() {
 		row("歌词字体", "", func() {
 			const defaultFont = "跟随默认"
-			families := ui.FontFamilies()
+			families := cachedFontFamilies()
 			labels := make([]string, 1, len(families)+2)
 			labels[0] = defaultFont
 			chosen := defaultFont

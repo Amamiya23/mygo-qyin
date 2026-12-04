@@ -4,9 +4,17 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 )
+
+type parsedDesktopLyricsColor struct {
+	raw   string
+	color ui.Color
+}
+
+var desktopLyricsColorCache atomic.Pointer[parsedDesktopLyricsColor]
 
 // Radix dark step 12 provides soft, readable tints over the desktop.
 var desktopLyricsColors = []struct {
@@ -34,17 +42,21 @@ var desktopLyricsColorWheel = ui.ConicGradient{Stops: []ui.GradientStop{
 }}
 
 func (s settings) desktopLyricsColor() ui.Color {
+	if cached := desktopLyricsColorCache.Load(); cached != nil && cached.raw == s.DesktopLyricsColor {
+		return cached.color
+	}
+	color := radixPaper
 	value := strings.TrimPrefix(strings.TrimSpace(s.DesktopLyricsColor), "#")
 	if len(value) == 6 || len(value) == 8 {
 		if b, err := hex.DecodeString(value); err == nil {
-			color := ui.RGB(b[0], b[1], b[2])
+			color = ui.RGB(b[0], b[1], b[2])
 			if len(b) == 4 {
 				color.A = b[3]
 			}
-			return color
 		}
 	}
-	return radixPaper
+	desktopLyricsColorCache.Store(&parsedDesktopLyricsColor{raw: s.DesktopLyricsColor, color: color})
+	return color
 }
 
 func (a *app) setDesktopLyricsColor(color ui.Color) {

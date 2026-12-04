@@ -84,7 +84,7 @@ func lyricAt(lines []lyrics.Line, loaded bool, position time.Duration, doubleLin
 	} else {
 		out.line, out.text = line, line.Text
 	}
-	if desktopLyricComparable(out.translation) == desktopLyricComparable(out.text) {
+	if out.translation != "" && desktopLyricComparable(out.translation) == desktopLyricComparable(out.text) {
 		out.translation = ""
 	}
 	return out
@@ -435,6 +435,15 @@ func desktopLyricsLayoutsWithFont(c *ui.Context, content desktopLyricContent, po
 	return layout
 }
 
+var desktopLyricOutlineOffsets = func() [8]ui.Point {
+	var offsets [8]ui.Point
+	for i := range offsets {
+		angle := float64(i) * math.Pi / 4
+		offsets[i] = ui.Point{X: float32(math.Cos(angle)) * 0.8, Y: float32(math.Sin(angle)) * 0.8}
+	}
+	return offsets
+}()
+
 func (layout desktopLyricLayouts) draw(p *ui.Painter, r ui.Rect, alpha float32) {
 	if layout.text == nil || alpha <= 0 {
 		return
@@ -444,9 +453,9 @@ func (layout desktopLyricLayouts) draw(p *ui.Painter, r ui.Rect, alpha float32) 
 			return
 		}
 		p.TextLayout(outline, r.X, y+2, radixBlack(7).Alpha(0.5*alpha))
-		for i := 0; i < 8; i++ {
-			angle := float64(i) * math.Pi / 4
-			p.TextLayout(outline, r.X+float32(math.Cos(angle))*0.8, y+float32(math.Sin(angle))*0.8, radixBlack(12).Alpha(0.95*alpha))
+		stroke := radixBlack(12).Alpha(0.95 * alpha)
+		for _, off := range desktopLyricOutlineOffsets {
+			p.TextLayout(outline, r.X+off.X, y+off.Y, stroke)
 		}
 		p.TextLayoutColors(text, r.X, y, color, colors)
 	}

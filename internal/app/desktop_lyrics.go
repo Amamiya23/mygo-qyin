@@ -19,6 +19,7 @@ type desktopLyrics struct {
 	offDisplays       func()
 	width             float64
 	desiredHeight     int
+	lastContentHeight int
 	revision          uint64
 	workAreaOverride  func(mygo.Rectangle) mygo.Rectangle
 	stopWorkArea      func()
@@ -86,6 +87,7 @@ func (a *app) syncDesktopLyrics() {
 	styleDesktopLyricsWindow(w)
 	watchDesktopLyricsWorkArea(d)
 	d.desiredHeight = 0
+	d.lastContentHeight = 0
 	lastBounds := w.Bounds()
 	d.width = float64(lastBounds.Width)
 	savePlacement := func() {
@@ -93,6 +95,7 @@ func (a *app) syncDesktopLyrics() {
 		// Fitting the lyrics changes height around the same bottom edge.
 		if bounds.X != lastBounds.X || bounds.Width != lastBounds.Width ||
 			bounds.Y+bounds.Height != lastBounds.Y+lastBounds.Height {
+			d.lastContentHeight = 0
 			w.SaveStateOnSettle()
 		}
 		lastBounds = bounds
@@ -127,6 +130,7 @@ func (a *app) syncDesktopLyrics() {
 		if d.win == nil {
 			return
 		}
+		d.lastContentHeight = 0
 		r := d.win.Bounds()
 		work := d.workArea(r)
 		d.win.SetBounds(clampDesktopLyricsBounds(r, work))
@@ -145,6 +149,7 @@ func (d *desktopLyrics) destroy() {
 		w.Close()
 	}
 	d.desiredHeight = 0
+	d.lastContentHeight = 0
 }
 
 func (d *desktopLyrics) clearWorkAreaWatcher() {
@@ -167,6 +172,7 @@ func (d *desktopLyrics) fitWorkArea() {
 	if d.win == nil {
 		return
 	}
+	d.lastContentHeight = 0
 	r := d.win.Bounds()
 	if next := clampDesktopLyricsBounds(r, d.workArea(r)); next != r {
 		d.win.SetBounds(next)
@@ -208,9 +214,14 @@ func (d *desktopLyrics) fitHeight(height float64) {
 	if d.win == nil || math.IsNaN(height) || math.IsInf(height, 0) {
 		return
 	}
+	want := max(100, int(math.Ceil(height)))
+	if d.desiredHeight > 0 && want == d.lastContentHeight {
+		return
+	}
 	w := d.win
 	work := d.workArea(w.Bounds())
-	h := min(work.Height, max(100, int(math.Ceil(height))))
+	d.lastContentHeight = want
+	h := min(work.Height, want)
 	if h == d.desiredHeight {
 		return
 	}
