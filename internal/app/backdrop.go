@@ -78,15 +78,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 
 var backdropShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(backdropSource) })
 
-const flowSource = `package main
-
-var Time float
-var Top vec4
-var Foot vec4
-var Shade vec4
-var Base vec3
-` + backdropDither + backdropGrain + `
-
+const flowBody = `
 func rotate(p vec2, angle float) vec2 {
 	s := sin(angle)
 	c := cos(angle)
@@ -119,7 +111,7 @@ func fitChroma(mid vec3, delta vec3, vivid float) vec3 {
 	return mid + min(1.0, min(k.r, min(k.g, k.b)))*delta
 }
 
-func Fragment(dst vec4, pos vec2) vec4 {
+func flowColor(pos vec2) vec3 {
 	uv := pos / rectSize()
 	c := mix(Top.rgb, Foot.rgb, uv.y)
 	size := image0Size()
@@ -167,13 +159,61 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 	c = mix(c, Shade.rgb, Shade.a * smoothstep(0.62, 1.0, uv.y))
 	c = mix(c, Shade.rgb, 0.06 * smoothstep(0.25, 0.75, length(uv - vec2(0.5))))
+	return c
+}
+`
+
+const flowSource = `package main
+
+var Time float
+var Top vec4
+var Foot vec4
+var Shade vec4
+var Base vec3
+` + backdropDither + backdropGrain + flowBody + `
+func Fragment(dst vec4, pos vec2) vec4 {
+	c := flowColor(pos)
 	pixel := floor(dst.xy)
 	n := dither(pixel) + 2.0*grain(pixel)
 	return vec4(clamp(c + vec3(n / 255.0), vec3(0), vec3(1)), 1)
 }
 `
 
-var flowShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(flowSource) })
+// flowFieldSource shades the low-frequency flow field into a capped offscreen
+// canvas. Triangular 1-bit dither prevents 8-bit quantization steps before
+// flowGrainSource upsamples it and applies physical-pixel grain.
+const flowFieldSource = `package main
+
+var Time float
+var Top vec4
+var Foot vec4
+var Shade vec4
+var Base vec3
+` + backdropDither + flowBody + `
+func Fragment(dst vec4, pos vec2) vec4 {
+	c := flowColor(pos)
+	n := dither(floor(dst.xy))
+	return vec4(clamp(c + vec3(n / 255.0), vec3(0), vec3(1)), 1)
+}
+`
+
+const flowGrainSource = `package main
+` + backdropDither + backdropGrain + `
+func Fragment(dst vec4, pos vec2) vec4 {
+	uv := pos / rectSize()
+	size := image0Size()
+	c := image0Sample(clamp(uv*size, vec2(0.5), size - vec2(0.5))).rgb
+	pixel := floor(dst.xy)
+	n := dither(pixel) + 2.0*grain(pixel)
+	return vec4(clamp(c + vec3(n / 255.0), vec3(0), vec3(1)), 1)
+}
+`
+
+var (
+	flowShader      = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(flowSource) })
+	flowFieldShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(flowFieldSource) })
+	flowGrainShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(flowGrainSource) })
+)
 
 // fogSource paints the fog: noise of five octaves, warped by noise of
 // its own so that it billows rather than slides, rising with Time, Fog
@@ -253,11 +293,23 @@ const backdropFrame = time.Second / 30
 // backdropFade is how long another song's backdrop takes to fade in.
 const backdropFade = 700 * time.Millisecond
 
+// backdropFlowMaxDim caps the low-frequency flow field pass before
+// flowGrainShader upsamples it with physical-pixel dither and grain.
+const backdropFlowMaxDim = 640
+
+func backdropFlowFieldSize(cw, ch int) (int, int) {
+	if m := max(cw, ch); m > backdropFlowMaxDim {
+		return max(1, cw*backdropFlowMaxDim/m), max(1, ch*backdropFlowMaxDim/m)
+	}
+	return cw, ch
+}
+
 // backdropCache is the backdrop as last painted, and where the fog's
 // drift and its pulse are.
 type backdropCache struct {
 	canvas   *ui.Canvas
 	before   *ui.Canvas // the song before's, fading out over it
+	flow     *ui.Canvas // low-resolution flow field pass when canvas exceeds backdropFlowMaxDim
 	fadeAt   time.Time  // when it began to
 	art      *artwork
 	tint     ui.Color
@@ -292,7 +344,7 @@ func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color) {
 		}
 		if bd.canvas != nil {
 			if w, h := bd.canvas.Size(); w != cw || h != ch {
-				bd.canvas, bd.before = nil, nil
+				bd.canvas, bd.before, bd.flow = nil, nil, nil
 			}
 		}
 		now := p.Now()
@@ -315,20 +367,41 @@ func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color) {
 				bd.canvas = ui.NewCanvas(cw, ch)
 			}
 			bd.art, bd.tint, bd.at = art, tint, now
-			bd.canvas.Draw(p, func(cp *ui.Painter) {
-				box := ui.Rect{W: float32(cw), H: float32(ch)}
-				if bd.uniforms == nil {
-					bd.uniforms = make(map[string]any, 6)
+			if bd.uniforms == nil {
+				bd.uniforms = make(map[string]any, 6)
+			}
+			if style == backdropFlow && max(cw, ch) > backdropFlowMaxDim {
+				fw, fh := backdropFlowFieldSize(cw, ch)
+				if bd.flow != nil {
+					if w, h := bd.flow.Size(); w != fw || h != fh {
+						bd.flow = nil
+					}
 				}
-				switch style {
-				case backdropFog:
-					drawFogInto(cp, box, tint, float32(bd.drift), bd.level.group(0, 6), bd.uniforms)
-				case backdropFlow:
-					drawFlowInto(cp, box, art, tint, float32(bd.drift), bd.uniforms)
-				default:
-					drawBackdrop(cp, box, art, tint)
+				if bd.flow == nil {
+					bd.flow = ui.NewCanvas(fw, fh)
 				}
-			})
+				bd.flow.Draw(p, func(cp *ui.Painter) {
+					drawFlowWith(cp, ui.Rect{W: float32(fw), H: float32(fh)}, art, tint, float32(bd.drift), bd.uniforms, flowFieldShader())
+				})
+				bd.canvas.Draw(p, func(cp *ui.Painter) {
+					flowGrainShader().Draw(cp, ui.Rect{W: float32(cw), H: float32(ch)}, shader.Options{
+						Images: [4]*ui.Bitmap{bd.flow.Bitmap()},
+					})
+				})
+			} else {
+				bd.flow = nil
+				bd.canvas.Draw(p, func(cp *ui.Painter) {
+					box := ui.Rect{W: float32(cw), H: float32(ch)}
+					switch style {
+					case backdropFog:
+						drawFogInto(cp, box, tint, float32(bd.drift), bd.level.group(0, 6), bd.uniforms)
+					case backdropFlow:
+						drawFlowInto(cp, box, art, tint, float32(bd.drift), bd.uniforms)
+					default:
+						drawBackdrop(cp, box, art, tint)
+					}
+				})
+			}
 		}
 		p.Image(bd.canvas.Bitmap(), r, ui.FillBox)
 		if bd.before != nil {
@@ -408,6 +481,10 @@ func drawFlow(p *ui.Painter, r ui.Rect, art *artwork, tint ui.Color, drift float
 }
 
 func drawFlowInto(p *ui.Painter, r ui.Rect, art *artwork, tint ui.Color, drift float32, uniforms map[string]any) {
+	drawFlowWith(p, r, art, tint, drift, uniforms, flowShader())
+}
+
+func drawFlowWith(p *ui.Painter, r ui.Rect, art *artwork, tint ui.Color, drift float32, uniforms map[string]any, sh *shader.Shader) {
 	top, foot := backdropColors(tint)
 	var blurred *ui.Bitmap
 	if art != nil {
@@ -419,7 +496,7 @@ func drawFlowInto(p *ui.Painter, r ui.Rect, art *artwork, tint ui.Color, drift f
 	uniforms["Foot"] = foot
 	uniforms["Shade"] = radixInk.Alpha(0.22)
 	uniforms["Base"] = radixGray(true, 2)
-	flowShader().Draw(p, r, shader.Options{
+	sh.Draw(p, r, shader.Options{
 		Uniforms: uniforms,
 		Images:   [4]*ui.Bitmap{blurred},
 	})
