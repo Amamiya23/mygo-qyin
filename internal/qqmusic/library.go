@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -148,7 +147,7 @@ func LikedIDs(uid int64) ([]int64, error) {
 	}
 	fetchPage := func(ctx context.Context, offset int) (object, []Track, int, error) {
 		var page object
-		if err := rpcWithCommContext(ctx, "music.srfDissInfo.DissInfo", "CgiGetDiss", map[string]any{"disstid": 0, "dirid": 201, "tag": true, "song_begin": offset, "song_num": 100, "userinfo": true, "orderlist": true, "enc_host_uin": s.EncryptUin}, &page, nil, nil); err != nil {
+		if err := rpcWithCommContext(ctx, "music.srfDissInfo.DissInfo", "CgiGetDiss", map[string]any{"disstid": 0, "dirid": 201, "tag": true, "song_begin": offset, "song_num": playlistPageSize, "userinfo": true, "orderlist": true, "enc_host_uin": s.EncryptUin}, &page, nil, nil); err != nil {
 			return nil, nil, 0, err
 		}
 		if code, ok := page["code"]; ok && string(code) != "0" {
@@ -190,81 +189,21 @@ func LikedIDs(uid int64) ([]int64, error) {
 		return nil, errors.New("QQ 音乐喜欢歌曲列表未能完整读取")
 	}
 	offset := firstCount
-	if firstCount == 100 && total > 100 && total <= 100000 {
-		pages := (total - 1) / 100
-		type pageResult struct {
-			page     object
-			tracks   []Track
-			rawCount int
-			err      error
-			fetched  bool
-		}
-		results := make([]pageResult, pages)
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		var nextIdx atomic.Int64
-		var stopPage atomic.Int64
-		stopPage.Store(int64(pages))
-		var errMu sync.Mutex
-		var firstErr error
-		recordErr := func(err error) {
-			if err == nil || errors.Is(err, context.Canceled) {
-				return
-			}
-			errMu.Lock()
-			if firstErr == nil {
-				firstErr = err
-			}
-			errMu.Unlock()
-		}
-		workers := min(pages, 4)
-		var wg sync.WaitGroup
-		for range workers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for {
-					idx := int(nextIdx.Add(1) - 1)
-					if idx >= pages || int64(idx) >= stopPage.Load() || ctx.Err() != nil {
-						return
-					}
-					page, tracks, rawCount, err := fetchPage(ctx, (idx+1)*100)
-					results[idx] = pageResult{page: page, tracks: tracks, rawCount: rawCount, err: err, fetched: true}
-					if err != nil {
-						recordErr(err)
-						shrinkAtomicInt64(&stopPage, int64(idx))
-						cancel()
-						return
-					}
-					if rawCount < 100 || !libraryMore(page) {
-						shrinkAtomicInt64(&stopPage, int64(idx+1))
-					}
-				}
-			}()
-		}
-		wg.Wait()
-		for _, res := range results {
-			if !res.fetched {
-				if firstErr != nil {
-					return nil, firstErr
-				}
-				break
-			}
+	if firstCount == playlistPageSize && total > playlistPageSize && total <= 100000 {
+		pages := (total - 1) / playlistPageSize
+		for _, res := range prefetchPlaylistPages(pages, fetchPage, libraryMore) {
 			if res.err != nil {
-				if errors.Is(res.err, context.Canceled) && firstErr != nil {
-					return nil, firstErr
-				}
 				return nil, res.err
 			}
 			fresh := appendUnique(res.tracks)
-			if !libraryMore(res.page) || number(res.page, "total_song_num") > 0 && int64(len(ids)) >= number(res.page, "total_song_num") {
+			if !libraryMore(res.data) || number(res.data, "total_song_num") > 0 && int64(len(ids)) >= number(res.data, "total_song_num") {
 				return ids, nil
 			}
 			if res.rawCount == 0 || fresh == 0 {
 				return nil, errors.New("QQ 音乐喜欢歌曲列表未能完整读取")
 			}
 			offset += res.rawCount
-			if res.rawCount < 100 {
+			if res.rawCount < playlistPageSize {
 				break
 			}
 		}

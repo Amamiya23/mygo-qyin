@@ -1,6 +1,7 @@
 package qqmusic
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 )
 
 type redirectTransport struct {
@@ -589,15 +591,18 @@ func TestPersonalRadioTrackIdentity(t *testing.T) {
 	}
 }
 
-func TestOwnedPlaylistContinuesFromShortMidPage(t *testing.T) {
-	makeSongs := func(start, count int) []map[string]any {
-		out := make([]map[string]any, count)
-		for i := range count {
-			id := start + i + 1
-			out[i] = map[string]any{"id": id, "mid": fmt.Sprintf("m%d", id), "title": fmt.Sprintf("Song %d", id)}
-		}
-		return out
-	}
+// Owned playlists finish or resume at the actual offset even if a speculative page fails first.
+func TestOwnedPlaylistIgnoresSpeculativePageError(t *testing.T) {
+	testSpeculativePlaylistError(t, ownedPlaylistIDs)
+}
+
+// Owned playlists return a required page's error and cancel requests for later pages.
+func TestOwnedPlaylistReturnsRequiredPageError(t *testing.T) {
+	testRequiredPlaylistPageError(t, ownedPlaylistIDs)
+}
+
+// Owned playlists preserve repeated songs within a page and at the next page's first position.
+func TestOwnedPlaylistPreservesDuplicateTracks(t *testing.T) {
 	fakeLibraryRPC(t, func(method string, param map[string]json.RawMessage) any {
 		if method != "CgiGetDiss" {
 			t.Errorf("unexpected method %s", method)
@@ -606,28 +611,179 @@ func TestOwnedPlaylistContinuesFromShortMidPage(t *testing.T) {
 		_ = json.Unmarshal(param["song_begin"], &begin)
 		switch begin {
 		case 0:
-			return map[string]any{"dirinfo": map[string]any{"title": "Private"}, "total_song_num": 250, "songlist": makeSongs(0, 100), "hasmore": 1}
+			songs := playlistTestSongs(0, 100)
+			songs[1] = songs[0]
+			return map[string]any{"total_song_num": 102, "songlist": songs, "hasmore": 1}
 		case 100:
-			return map[string]any{"total_song_num": 250, "songlist": makeSongs(100, 80), "hasmore": 1}
-		case 180:
-			return map[string]any{"total_song_num": 250, "songlist": makeSongs(180, 70), "hasmore": 0}
-		case 200:
-			return map[string]any{"total_song_num": 250, "songlist": makeSongs(200, 50), "hasmore": 0}
+			return map[string]any{"total_song_num": 102, "songlist": playlistTestSongs(0, 2), "hasmore": 0}
 		default:
 			t.Errorf("unexpected song_begin=%d", begin)
-			return map[string]any{"total_song_num": 250, "songlist": []any{}, "hasmore": 0}
+			return nil
 		}
 	})
-	p, err := ownedPlaylist(125)
+	ids, err := ownedPlaylistIDs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Tracks) != 250 {
-		t.Fatalf("tracks=%d, want 250", len(p.Tracks))
+	if len(ids) != 102 {
+		t.Fatalf("tracks=%d, want 102", len(ids))
 	}
-	for i, tr := range p.Tracks {
-		if tr.ID != int64(i+1) {
-			t.Fatalf("track[%d].ID=%d, want %d", i, tr.ID, i+1)
+	for i, id := range ids {
+		want := int64(i + 1)
+		switch i {
+		case 1, 100:
+			want = 1
+		case 101:
+			want = 2
+		}
+		if id != want {
+			t.Fatalf("track[%d].ID=%d, want %d", i, id, want)
 		}
 	}
+}
+
+func ownedPlaylistIDs() ([]int64, error) {
+	p, err := ownedPlaylist(125)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(p.Tracks))
+	for i, track := range p.Tracks {
+		ids[i] = track.ID
+	}
+	return ids, nil
+}
+
+func playlistTestSongs(begin, count int) []map[string]any {
+	songs := make([]map[string]any, count)
+	for i := range songs {
+		id := begin + i + 1
+		songs[i] = map[string]any{"id": id, "mid": fmt.Sprintf("m%d", id), "title": fmt.Sprintf("Song %d", id)}
+	}
+	return songs
+}
+
+func fakePlaylistPages(t *testing.T, fetch func(context.Context, int) (any, error)) {
+	t.Helper()
+	oldClient, oldSession := httpClient, sessionSnapshot()
+	t.Cleanup(func() { httpClient = oldClient; setSession(oldSession) })
+	setSession(Session{MusicID: "10001", MusicKey: "fake", LoginType: 2, EncryptUin: "fake-encrypted"})
+	httpClient = &http.Client{Transport: authRoundTripper(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		var req struct {
+			RPC struct {
+				Method string
+				Param  struct {
+					Begin int `json:"song_begin"`
+				}
+			} `json:"req_0"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			return nil, err
+		}
+		if req.RPC.Method != "CgiGetDiss" {
+			return nil, fmt.Errorf("unexpected method %s", req.RPC.Method)
+		}
+		page, err := fetch(r.Context(), req.RPC.Param.Begin)
+		if err != nil {
+			return nil, err
+		}
+		response := httptest.NewRecorder()
+		rpcReply(response, page)
+		return response.Result(), nil
+	})}
+}
+
+func testSpeculativePlaylistError(t *testing.T, read func() ([]int64, error)) {
+	t.Helper()
+	for _, tc := range []struct {
+		name  string
+		count int
+		more  int
+		want  int
+	}{
+		{name: "final full page", count: 100, want: 200},
+		{name: "short page with continuation", count: 80, more: 1, want: 250},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				releaseEarlier, failLater := make(chan struct{}), make(chan struct{})
+				fakePlaylistPages(t, func(ctx context.Context, begin int) (any, error) {
+					count, more := 100, 1
+					switch begin {
+					case 0:
+					case 100:
+						select {
+						case <-releaseEarlier:
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+						count, more = tc.count, tc.more
+					case 180:
+						count, more = 70, 0
+					case 200:
+						<-failLater
+						return nil, errors.New("speculative page failed")
+					default:
+						return nil, fmt.Errorf("unexpected song_begin=%d", begin)
+					}
+					return map[string]any{"total_song_num": 250, "songlist": playlistTestSongs(begin, count), "hasmore": more}, nil
+				})
+				var ids []int64
+				var err error
+				go func() { ids, err = read() }()
+				synctest.Wait()
+				close(failLater)
+				synctest.Wait()
+				close(releaseEarlier)
+				synctest.Wait()
+				if err != nil || len(ids) != tc.want {
+					t.Fatalf("got %d tracks, %v, want %d tracks", len(ids), err, tc.want)
+				}
+				for i, id := range ids {
+					if id != int64(i+1) {
+						t.Fatalf("track[%d].ID=%d, want %d", i, id, i+1)
+					}
+				}
+			})
+		})
+	}
+}
+
+func testRequiredPlaylistPageError(t *testing.T, read func() ([]int64, error)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		failEarlier, releaseLater := make(chan struct{}), make(chan struct{})
+		pageErr := errors.New("required page failed")
+		var canceled bool
+		fakePlaylistPages(t, func(ctx context.Context, begin int) (any, error) {
+			switch begin {
+			case 0:
+				return map[string]any{"total_song_num": 250, "songlist": playlistTestSongs(0, 100), "hasmore": 1}, nil
+			case 100:
+				<-failEarlier
+				return nil, pageErr
+			case 200:
+				select {
+				case <-ctx.Done():
+					canceled = true
+					return nil, ctx.Err()
+				case <-releaseLater:
+					return nil, errors.New("later page was released without cancellation")
+				}
+			default:
+				return nil, fmt.Errorf("unexpected song_begin=%d", begin)
+			}
+		})
+		var err error
+		go func() { _, err = read() }()
+		synctest.Wait()
+		close(failEarlier)
+		synctest.Wait()
+		close(releaseLater)
+		synctest.Wait()
+		if !errors.Is(err, pageErr) || !canceled {
+			t.Fatalf("error=%v, later page canceled=%v, want required page error and cancellation", err, canceled)
+		}
+	})
 }

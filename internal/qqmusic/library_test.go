@@ -621,67 +621,27 @@ func TestUserMembershipExpiryAuthentication(t *testing.T) {
 	}
 }
 
-func TestLikedIDsContinuesFromShortMidPage(t *testing.T) {
-	makeSongs := func(start, count int) []map[string]any {
-		out := make([]map[string]any, count)
-		for i := range count {
-			id := start + i + 1
-			out[i] = map[string]any{"id": id, "mid": fmt.Sprintf("m%d", id), "title": fmt.Sprintf("Song %d", id)}
-		}
-		return out
-	}
-	fakeLibraryRPC(t, func(method string, param map[string]json.RawMessage) any {
-		if method != "CgiGetDiss" {
-			t.Errorf("unexpected method %s", method)
-		}
-		var begin int
-		_ = json.Unmarshal(param["song_begin"], &begin)
-		switch begin {
-		case 0:
-			return map[string]any{"total_song_num": 250, "songlist": makeSongs(0, 100), "hasmore": 1}
-		case 100:
-			return map[string]any{"total_song_num": 250, "songlist": makeSongs(100, 80), "hasmore": 1}
-		case 180:
-			return map[string]any{"total_song_num": 250, "songlist": makeSongs(180, 70), "hasmore": 0}
-		case 200:
-			return map[string]any{"total_song_num": 250, "songlist": makeSongs(200, 50), "hasmore": 0}
-		default:
-			t.Errorf("unexpected song_begin=%d", begin)
-			return map[string]any{"total_song_num": 250, "songlist": []any{}, "hasmore": 0}
-		}
-	})
-	ids, err := LikedIDs(10001)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ids) != 250 {
-		t.Fatalf("ids=%d, want 250", len(ids))
-	}
-	for i, id := range ids {
-		if id != int64(i+1) {
-			t.Fatalf("ids[%d]=%d, want %d", i, id, i+1)
-		}
-	}
+// Liked songs finish or resume at the actual offset even if a speculative page fails first.
+func TestLikedIDsIgnoresSpeculativePageError(t *testing.T) {
+	testSpeculativePlaylistError(t, func() ([]int64, error) { return LikedIDs(10001) })
 }
 
+// Liked songs return a required page's error and cancel requests for later pages.
+func TestLikedIDsReturnsRequiredPageError(t *testing.T) {
+	testRequiredPlaylistPageError(t, func() ([]int64, error) { return LikedIDs(10001) })
+}
+
+// Liked songs report an incomplete list when the final known offset still requires more items.
 func TestLikedIDsRejectsIncompletePrefetch(t *testing.T) {
-	makeSongs := func(start, count int) []map[string]any {
-		out := make([]map[string]any, count)
-		for i := range count {
-			id := start + i + 1
-			out[i] = map[string]any{"id": id, "mid": fmt.Sprintf("m%d", id), "title": fmt.Sprintf("Song %d", id)}
-		}
-		return out
-	}
 	fakeLibraryRPC(t, func(method string, param map[string]json.RawMessage) any {
 		var begin int
 		_ = json.Unmarshal(param["song_begin"], &begin)
 		switch begin {
 		case 0:
-			return map[string]any{"total_song_num": 200, "songlist": makeSongs(0, 100), "hasmore": 1}
+			return map[string]any{"total_song_num": 200, "songlist": playlistTestSongs(0, 100), "hasmore": 1}
 		case 100:
 			// Overlaps one ID with page 0 so len(ids) stays 199 < 200 while hasmore=1.
-			return map[string]any{"total_song_num": 200, "songlist": makeSongs(99, 100), "hasmore": 1}
+			return map[string]any{"total_song_num": 200, "songlist": playlistTestSongs(99, 100), "hasmore": 1}
 		default:
 			return map[string]any{"total_song_num": 200, "songlist": []any{}, "hasmore": 1}
 		}
