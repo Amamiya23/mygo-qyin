@@ -314,9 +314,18 @@ func (d *download) peek(off int64, n int) []byte {
 // A window reads a download a piece at a time, for scanning it byte by
 // byte without reading the file for each.
 type window struct {
-	dl  *download
-	off int64
-	b   []byte
+	dl   *download
+	off  int64
+	have int64
+	b    []byte
+}
+
+func (w *window) ensure(end int64) bool {
+	if end <= w.have {
+		return true
+	}
+	w.have = w.dl.waitFor(end)
+	return w.have >= end
 }
 
 // at returns up to n bytes from off, as far as they are in.
@@ -386,6 +395,10 @@ func openShared(dl *download, durationMs int64) (stream, error) {
 	if !dl.share() {
 		return nil, errors.New("player: the song is gone")
 	}
+	return openSharedReserved(dl, durationMs)
+}
+
+func openSharedReserved(dl *download, durationMs int64) (stream, error) {
 	s, err := openStreamMeasured(dl, durationMs, false)
 	if err != nil {
 		dl.release()
@@ -524,13 +537,12 @@ func (s *mp3Stream) Close() error {
 func findFrame(dl *download, off int64) int64 {
 	w := window{dl: dl}
 	for tries := 0; tries < 64<<10; tries++ {
-		have := dl.waitFor(off + 4)
-		if have < off+4 {
+		if !w.ensure(off + 4) {
 			return off
 		}
 		size := frameSize(w.at(off, 4))
 		if size > 0 {
-			dl.waitFor(off + int64(size) + 4)
+			w.ensure(off + int64(size) + 4)
 			next := w.at(off+int64(size), 4)
 			if len(next) < 4 || frameSize(next) > 0 {
 				return off
@@ -607,14 +619,15 @@ type spectrum struct {
 	last      [Bands]float32
 	maxLag    int64
 	window    [fftSize]float32
-	acc       []float32 // mono samples of the chunk being filled
-	accAt     int64     // its first frame
+	work      [fftSize]complex128 // reusable scratch owned by the single measure worker
+	acc       []float32           // mono samples of the chunk being filled
+	accAt     int64               // its first frame
 	edges     [Bands + 1]int
 }
 
 func newSpectrum(rate int) *spectrum {
 	n := min(maxSpectrumChunks, max(8, rate*2/fftSize+4))
-	s := &spectrum{chunks: make([]spectrumChunk, n), accAt: -1, requested: -1,
+	s := &spectrum{chunks: make([]spectrumChunk, n), acc: make([]float32, 0, fftSize), accAt: -1, requested: -1,
 		lastAt: -1, maxLag: max(4, int64(rate)/fftSize/10+1)}
 	for i := range s.chunks {
 		s.chunks[i].at = -1
@@ -685,16 +698,16 @@ func (s *spectrum) seek() {
 }
 
 func (s *spectrum) analyze(pcm *[fftSize]float32) [Bands]float32 {
-	var transformed [fftSize]complex128
 	for i, v := range pcm {
-		transformed[i] = complex(float64(v*s.window[i]), 0)
+		s.work[i] = complex(float64(v*s.window[i]), 0)
 	}
-	fft(transformed[:])
+	fft(s.work[:])
 	var bands [Bands]float32
 	for b := range Bands {
 		var sum float64
 		for k := s.edges[b]; k < s.edges[b+1]; k++ {
-			sum += cmplx.Abs(transformed[k])
+			re, im := real(s.work[k]), imag(s.work[k])
+			sum += math.Sqrt(re*re + im*im)
 		}
 		mag := sum / float64(s.edges[b+1]-s.edges[b]) / (fftSize / 4)
 		// Higher bands carry less energy: tilt them up, as the ear hears.
@@ -765,6 +778,15 @@ func (s *spectrum) measure() {
 	}
 }
 
+var fftTwiddles = func() [fftSize / 2]complex128 {
+	var t [fftSize / 2]complex128
+	for k := range t {
+		angle := -2 * math.Pi * float64(k) / float64(fftSize)
+		t[k] = complex(math.Cos(angle), math.Sin(angle))
+	}
+	return t
+}()
+
 // fft transforms x in place; len(x) is a power of two.
 func fft(x []complex128) {
 	n := len(x)
@@ -777,6 +799,19 @@ func fft(x []complex128) {
 		if i < j {
 			x[i], x[j] = x[j], x[i]
 		}
+	}
+	if n == fftSize {
+		for size := 2; size <= n; size <<= 1 {
+			half := size >> 1
+			step := fftSize / size
+			for start := 0; start < n; start += size {
+				for k := range half {
+					a, b := x[start+k], x[start+k+half]*fftTwiddles[k*step]
+					x[start+k], x[start+k+half] = a+b, a-b
+				}
+			}
+		}
+		return
 	}
 	for size := 2; size <= n; size <<= 1 {
 		w := cmplx.Exp(complex(0, -2*math.Pi/float64(size)))

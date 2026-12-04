@@ -22,6 +22,7 @@ type flacStream struct {
 	info    *meta.StreamInfo
 	start   int64 // the first frame's byte, after the metadata
 	r       *bufio.Reader
+	probe   *bufio.Reader
 	pos     int64      // the frame Read returns next
 	skip    int64      // frames to drop before it, after a seek
 	pend    []float32  // decoded, and not yet read: stereo
@@ -143,12 +144,15 @@ func (s *flacStream) decode(f *frame.Frame) {
 		right = f.Subframes[1].Samples
 	}
 	scale := float32(1 / math.Exp2(float64(f.BitsPerSample-1)))
-	if cap(s.pcm) < int(n)*2 {
-		s.pcm = make([]float32, n*2)
+	count := int(n - from)
+	if cap(s.pcm) < count*2 {
+		s.pcm = make([]float32, count*2)
 	}
-	out := s.pcm[:0]
-	for i := from; i < n; i++ {
-		out = append(out, float32(left[i])*scale, float32(right[i])*scale)
+	out := s.pcm[:count*2]
+	for i := range count {
+		idx := from + int64(i)
+		out[2*i] = float32(left[idx]) * scale
+		out[2*i+1] = float32(right[idx]) * scale
 	}
 	s.pend = out
 }
@@ -187,7 +191,11 @@ func (s *flacStream) SetPosition(target int64) error {
 			loOff, lo = off, at
 		}
 	}
-	s.r = bufio.NewReaderSize(&downloadReader{d: s.dl, pos: loOff}, 64<<10)
+	if s.r == nil {
+		s.r = bufio.NewReaderSize(&downloadReader{d: s.dl, pos: loOff}, 64<<10)
+	} else {
+		s.r.Reset(&downloadReader{d: s.dl, pos: loOff})
+	}
 	s.pos, s.skip, s.pend = target, target-lo, s.pend[:0]
 	s.spec.seek()
 	return nil
@@ -199,7 +207,7 @@ func (s *flacStream) SetPosition(target int64) error {
 func (s *flacStream) frameAfter(off, end int64) (int64, int64, bool) {
 	w := window{dl: s.dl}
 	for ; off+2 < end; off++ {
-		if s.dl.waitFor(off+2) < off+2 {
+		if !w.ensure(off + 2) {
 			return 0, 0, false
 		}
 		b := w.at(off, 2)
@@ -222,7 +230,12 @@ func (s *flacStream) frameAt(off int64) (at int64, ok bool) {
 			ok = false
 		}
 	}()
-	f, err := s.parse(bufio.NewReaderSize(&downloadReader{d: s.dl, pos: off}, 16<<10), nil)
+	if s.probe == nil {
+		s.probe = bufio.NewReaderSize(&downloadReader{d: s.dl, pos: off}, 16<<10)
+	} else {
+		s.probe.Reset(&downloadReader{d: s.dl, pos: off})
+	}
+	f, err := s.parse(s.probe, s.samples[:])
 	if err != nil || f.Channels.Count() != int(s.info.NChannels) {
 		return 0, false
 	}

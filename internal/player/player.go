@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -489,6 +490,33 @@ func (p *Player) OpenAudio() (Audio, error) {
 	}
 	dl, _ := p.stream.source()
 	return openShared(dl, p.track.Duration)
+}
+
+// ShareAudio reserves the current track's download immediately without
+// blocking on stream header I/O, returning an opener to call on a worker
+// goroutine and a release func to cancel if the opener is never called.
+func (p *Player) ShareAudio() (open func() (Audio, error), release func(), err error) {
+	if p.stream == nil || p.track == nil {
+		return nil, nil, errors.New("player: nothing loaded")
+	}
+	dl, _ := p.stream.source()
+	if !dl.share() {
+		return nil, nil, errors.New("player: the song is gone")
+	}
+	duration := p.track.Duration
+	var once sync.Once
+	drop := func() { once.Do(dl.release) }
+	return func() (Audio, error) {
+		var opened Audio
+		var openErr error
+		once.Do(func() {
+			opened, openErr = openSharedReserved(dl, duration)
+		})
+		if opened == nil && openErr == nil {
+			return nil, errors.New("player: audio handle already consumed")
+		}
+		return opened, openErr
+	}, drop, nil
 }
 
 // PlayOrder returns the queue's indices in play order, and where the
