@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -114,29 +115,69 @@ func PlaylistDetail(id int64) (*Playlist, error) {
 // Private owned playlists can return a successful empty shell from the public CGI.
 func ownedPlaylist(id int64) (*Playlist, error) {
 	s := sessionSnapshot()
-	var first object
-	var tracks []Track
-	total := 0
-	for page := 0; page < 100; page++ {
+	fetchPage := func(begin int) (object, []Track, error) {
 		var data object
-		if err := rpc("music.srfDissInfo.DissInfo", "CgiGetDiss", map[string]any{"disstid": id, "dirid": 0, "tag": true, "song_begin": len(tracks), "song_num": 100, "userinfo": true, "orderlist": true, "enc_host_uin": s.EncryptUin}, &data); err != nil {
-			return nil, err
+		if err := rpc("music.srfDissInfo.DissInfo", "CgiGetDiss", map[string]any{"disstid": id, "dirid": 0, "tag": true, "song_begin": begin, "song_num": 100, "userinfo": true, "orderlist": true, "enc_host_uin": s.EncryptUin}, &data); err != nil {
+			return nil, nil, err
 		}
 		entries, err := playlistSongEntries(data, "music.srfDissInfo.DissInfo", "CgiGetDiss")
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if page == 0 {
-			first = data
-			total = int(number(data, "total_song_num"))
-		}
-		next := convertTracks(entries)
-		if len(next) == 0 || len(tracks) > 0 && next[0].ID == tracks[0].ID {
-			break
-		}
-		tracks = append(tracks, next...)
-		if total > 0 && len(tracks) >= total || !playlistHasMore(data) && len(next) < 100 {
-			break
+		return data, convertTracks(entries), nil
+	}
+	first, tracks, err := fetchPage(0)
+	if err != nil {
+		return nil, err
+	}
+	total := int(number(first, "total_song_num"))
+	if len(tracks) > 0 && !(total > 0 && len(tracks) >= total || !playlistHasMore(first) && len(tracks) < 100) {
+		if len(tracks) == 100 && total > 100 {
+			pages := min((total-1)/100, 99)
+			type pageResult struct {
+				tracks []Track
+				err    error
+			}
+			results := make([]pageResult, pages)
+			sem := make(chan struct{}, 4)
+			var wg sync.WaitGroup
+			for p := 0; p < pages; p++ {
+				wg.Add(1)
+				go func(idx int) {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					_, next, err := fetchPage((idx + 1) * 100)
+					results[idx] = pageResult{tracks: next, err: err}
+				}(p)
+			}
+			wg.Wait()
+			for _, res := range results {
+				if res.err != nil {
+					return nil, res.err
+				}
+				if len(res.tracks) == 0 || res.tracks[0].ID == tracks[0].ID {
+					break
+				}
+				tracks = append(tracks, res.tracks...)
+				if len(tracks) >= total {
+					break
+				}
+			}
+		} else {
+			for page := 1; page < 100; page++ {
+				data, next, err := fetchPage(len(tracks))
+				if err != nil {
+					return nil, err
+				}
+				if len(next) == 0 || next[0].ID == tracks[0].ID {
+					break
+				}
+				tracks = append(tracks, next...)
+				if total > 0 && len(tracks) >= total || !playlistHasMore(data) && len(next) < 100 {
+					break
+				}
+			}
 		}
 	}
 	info := obj(first["dirinfo"])
