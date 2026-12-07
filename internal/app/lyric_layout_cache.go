@@ -1,8 +1,9 @@
 package app
 
 import (
-	"unicode/utf16"
+	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"lilt/internal/lyrics"
 )
@@ -14,9 +15,19 @@ const lyricLayoutCacheLimit = 16
 
 type lyricLayoutKey struct {
 	text  string
-	font  ui.Font
+	font  lyricFont
 	shape ui.TextShape
-	color ui.Color
+}
+
+type lyricFont struct {
+	Family     string
+	Size       float32
+	Weight     int
+	LineHeight float32
+}
+
+func (f lyricFont) attributes() s.Attr {
+	return s.Of(s.Font(f.Family), s.FontSize(f.Size), s.FontWeight(s.Weight(f.Weight)), s.LineHeight(f.LineHeight))
 }
 
 type lyricLayoutEntry struct {
@@ -38,22 +49,37 @@ func (cache *lyricLayoutCache) get(key lyricLayoutKey) *ui.TextLayout {
 			return entry.layout
 		}
 	}
-	layout := ui.ShapeRichTextWith([]ui.Span{{Text: key.text, Color: key.color}}, key.font, key.shape)
+	layout := ui.ShapeRichTextWith([]ui.Span{{Text: key.text}}, key.font.attributes(), key.shape)
 	copy(cache.entries[1:], cache.entries[:lyricLayoutCacheLimit-1])
 	cache.entries[0] = lyricLayoutEntry{key: key, layout: layout}
 	cache.count = min(cache.count+1, lyricLayoutCacheLimit)
 	return layout
 }
 
-func retainedLyricText(c *ui.Context, text string, font ui.Font, shape ui.TextShape, color ui.Color) *ui.TextLayout {
-	cache := ui.Local(c.Root(), "lyric-text-layouts", func() lyricLayoutCache { return lyricLayoutCache{} })
-	return cache.get(lyricLayoutKey{text: text, font: font, shape: shape, color: color})
+type externalLyricLayoutCache struct {
+	text   lyricLayoutCache
+	words  lyricWordLayoutCache
+	fitted taskbarLyricLayoutCache
+}
+
+func (cache *externalLyricLayoutCache) retainedText(text string, font lyricFont, shape ui.TextShape) *ui.TextLayout {
+	return cache.text.get(lyricLayoutKey{text: text, font: font, shape: shape})
 }
 
 type lyricWordGeometry struct {
 	texts       []string
 	layout      *ui.TextLayout
+	runeWords   []int
 	left, right []float32
+}
+
+func (g *lyricWordGeometry) draw(p *ui.Painter, x, y float32, fallback s.Color, colors []s.Color) {
+	p.TextColored(g.layout, x, y, fallback, func(runeIndex int) (s.Color, bool) {
+		if runeIndex >= 0 && runeIndex < len(g.runeWords) {
+			return colors[g.runeWords[runeIndex]], true
+		}
+		return s.Color{}, false
+	})
 }
 
 func (g *lyricWordGeometry) matches(words []lyrics.Word) bool {
@@ -69,7 +95,7 @@ func (g *lyricWordGeometry) matches(words []lyrics.Word) bool {
 }
 
 type lyricWordLayoutKey struct {
-	font       ui.Font
+	font       lyricFont
 	shape      ui.TextShape
 	singleLine bool
 	spacing    float32
@@ -102,20 +128,21 @@ func (cache *lyricWordLayoutCache) get(words []lyrics.Word, key lyricWordLayoutK
 		if key.singleLine {
 			text = taskbarLyricSingleLine(text)
 		}
-		spans[i] = ui.Span{Text: text, LetterSpacing: key.spacing}
+		spans[i] = ui.Span{Text: text, Style: s.LetterSpacing(key.spacing)}
+		for range text {
+			g.runeWords = append(g.runeWords, i)
+		}
 	}
 	// Keep the full sentence together so shaping across word boundaries,
 	// including ligatures and bidirectional text, is unchanged.
-	g.layout = ui.ShapeRichTextWith(spans, key.font, key.shape)
+	g.layout = ui.ShapeRichTextWith(spans, key.font.attributes(), key.shape)
 	if key.singleLine {
 		g.left, g.right = make([]float32, len(words)), make([]float32, len(words))
-		units := 0
+		runeIndex := 0
 		for i, span := range spans {
-			g.left[i] = g.layout.Caret(units).X
-			for _, r := range span.Text {
-				units += utf16.RuneLen(r)
-			}
-			g.right[i] = g.layout.Caret(units).X
+			g.left[i], _, _ = g.layout.Caret(runeIndex)
+			runeIndex += utf8.RuneCountInString(span.Text)
+			g.right[i], _, _ = g.layout.Caret(runeIndex)
 		}
 	}
 	copy(cache.entries[1:], cache.entries[:lyricLayoutCacheLimit-1])
@@ -124,13 +151,8 @@ func (cache *lyricWordLayoutCache) get(words []lyrics.Word, key lyricWordLayoutK
 	return g
 }
 
-func retainedLyricWords(c *ui.Context, words []lyrics.Word, font ui.Font, shape ui.TextShape, singleLine bool) *lyricWordGeometry {
-	return retainedSpacedLyricWords(c, words, font, shape, singleLine, 0)
-}
-
-func retainedSpacedLyricWords(c *ui.Context, words []lyrics.Word, font ui.Font, shape ui.TextShape, singleLine bool, spacing float32) *lyricWordGeometry {
-	cache := ui.Local(c.Root(), "lyric-word-layouts", func() lyricWordLayoutCache { return lyricWordLayoutCache{} })
-	return cache.get(words, lyricWordLayoutKey{font: font, shape: shape, singleLine: singleLine, spacing: spacing})
+func (cache *externalLyricLayoutCache) retainedWords(words []lyrics.Word, font lyricFont, shape ui.TextShape, singleLine bool, spacing float32) *lyricWordGeometry {
+	return cache.words.get(words, lyricWordLayoutKey{font: font, shape: shape, singleLine: singleLine, spacing: spacing})
 }
 
 // Player publishes complete replacement slices. Holding the first line keeps

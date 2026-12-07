@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -114,10 +115,10 @@ func TestSongMenuArtistAndAlbumNavigation(t *testing.T) {
 		Duration: 200000,
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			ui.Button(c, single.Name).ContextMenu(a.songItems(&single, 0))
-			ui.Button(c, collab.Name).ContextMenu(a.songItems(&collab, 0))
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Button(single.Name).ContextMenu(a.songItems(&single, 0))
+			ui.Button(collab.Name).ContextMenu(a.songItems(&collab, 0))
 		})
 	}, 600, 400)
 	tt.Frame()
@@ -191,20 +192,21 @@ func TestSongMenuPlayNext(t *testing.T) {
 					a.pl.Hold(position)
 				}
 				current := a.pl.Current()
-				view := func(c *ui.Context) {
+				view := func() {
+					c := ui.Current()
 					a.pal = paletteFor(c.Theme())
-					ui.Column(c).Fill().Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 						switch source {
 						case "playlist":
-							a.trackRows(c, tracks, true, func(c *ui.Context) {})
+							a.trackRows(tracks, true, func() {})
 						case "daily picks":
-							a.dailyPicks(c, tracks, true)
+							a.dailyPicks(tracks, func() bool { return true })
 						case "song shelf":
-							a.songShelf(c, &qqmusic.SongShelf{Title: "歌曲推荐", Tracks: tracks}, true)
+							a.songShelf(&qqmusic.SongShelf{Title: "歌曲推荐", Tracks: tracks}, func() bool { return true })
 						case "queue":
-							a.queuePane(c)
+							a.queuePane()
 						case "more":
-							a.songMenu(c, &tracks[2], 20, a.pal.text)
+							a.songMenu(&tracks[2], 20, a.pal.text)
 						}
 					})
 				}
@@ -244,8 +246,8 @@ func TestSongMenuPlayNext(t *testing.T) {
 func TestSongMenuPlayNextUnavailable(t *testing.T) {
 	a := newTestApp()
 	tr := qqmusic.Track{ID: 7, Name: "不可播放", Privilege: &qqmusic.Privilege{St: -1}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Button(c, tr.Name).ContextMenu(a.songItems(&tr, 0))
+	tt := ui.NewTester(func() {
+		ui.Button(tr.Name).ContextMenu(a.songItems(&tr, 0))
 	}, 400, 200)
 	tt.Frame()
 	if err := tt.RightClick(tr.Name); err != nil {
@@ -291,22 +293,23 @@ func TestCurrentEntryTogglesPlayback(t *testing.T) {
 			pr := qqmusic.Program{ID: 70, Name: tr.Name, Duration: tr.Duration}
 			pr.MainSong.ID = tr.ID
 			d := &podcastData{podcast: pod, programs: []qqmusic.Program{pr}}
-			view := func(c *ui.Context) {
+			view := func() {
+				c := ui.Current()
 				a.pal = paletteFor(c.Theme())
 				// Keep other copies of the title in the sidebar and player bar
 				// out of the lookup, so the click targets the entry itself.
-				ui.Column(c).Fill().Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 					switch page {
 					case "playlist":
-						a.trackRows(c, listed, true, func(c *ui.Context) {})
+						a.trackRows(listed, true, func() {})
 					case "daily picks":
-						a.dailyPicks(c, listed, true)
+						a.dailyPicks(listed, func() bool { return true })
 					case "song shelf":
-						a.songShelf(c, &qqmusic.SongShelf{Title: "歌曲推荐", Tracks: listed}, true)
+						a.songShelf(&qqmusic.SongShelf{Title: "歌曲推荐", Tracks: listed}, func() bool { return true })
 					case "queue":
-						a.queuePane(c)
+						a.queuePane()
 					case "podcast":
-						a.programRow(c, d, 0, a.pl.Current(), true, nil)
+						a.programRow(d, 0, a.pl.Current(), func() bool { return true }, nil)
 					}
 				})
 			}
@@ -376,15 +379,15 @@ func TestLocateCurrentTrack(t *testing.T) {
 			}
 			state := &a.pageState().tracks
 			if tc.start > 0 {
-				state.ScrollTo(tc.start+1, ui.Start)
+				state.scrollTo(tc.start+1, style.Start)
 				tt.Frame()
 				tt.Frame()
 			}
 			if tc.covered {
-				state.ScrollTo(tc.current+1, ui.Center)
+				state.scrollTo(tc.current+1, style.Center)
 				tt.Frame()
 				tt.Frame()
-				tt.Scroll(1000, 400, 0, -380)
+				tt.Scroll(ui.Point{X: 1000, Y: 400}, 0, -380)
 				for range 30 {
 					tt.Advance(16 * time.Millisecond)
 					tt.Frame()
@@ -443,7 +446,7 @@ func TestLocateCurrentTrack(t *testing.T) {
 				t.Fatalf("locating changed play order: %v at %d", gotOrder, gotAt)
 			}
 			// Browsing away brings the control back without following the song.
-			tt.Scroll(1000, 400, 0, 1600)
+			tt.Scroll(ui.Point{X: 1000, Y: 400}, 0, 1600)
 			for range 30 {
 				tt.Advance(16 * time.Millisecond)
 				tt.Frame()
@@ -459,6 +462,7 @@ func TestLocateCurrentTrack(t *testing.T) {
 func TestTrackLocatorOnlyForItsList(t *testing.T) {
 	a, tt, _, _ := trackLocateApp(149, false)
 	a.pl.Cue([]qqmusic.Track{{ID: 999, Name: "其他列表的歌曲", Duration: 200000}})
+	a.refreshView()
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find("定位当前歌曲"); ok {
@@ -482,11 +486,15 @@ func trackLocateApp(current int, playing bool) (*app, *ui.Tester, []qqmusic.Trac
 		a.pl.Seek(73 * time.Second)
 	}
 	insets := new([2]float32)
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		insets[0], insets[1] = a.insets(c)
-		ui.Column(c).Fill().Children(func() {
-			a.trackRows(c, tracks, true, func(c *ui.Context) { ui.Box(c).Height(280) })
+		insets[0], insets[1] = a.insets()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Dynamic(func() {
+				a.viewRevision()
+				a.trackRows(tracks, true, func() { ui.Box().Style(style.Height(280)) })
+			})
 		})
 	}, 1200, 800)
 	tt.Frame()

@@ -145,7 +145,7 @@ func TestLikeEpisodeRow(t *testing.T) {
 		t.Fatal("a heart shows with the pointer on no episode")
 	}
 	r, _ := tt.Find(a.podcasts[5].programs[2].Name)
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(rowHoverRevealDelay + 10*time.Millisecond)
 	if err := tt.Click("喜欢"); err != nil {
 		t.Fatal(err)
@@ -376,7 +376,7 @@ func TestPlayerBarWidths(t *testing.T) {
 	var strip *image.RGBA
 	y := 0
 	for i, w := range widths {
-		tt := ui.NewTester(a.view, w, 600)
+		tt := ui.NewTester(a.view, float32(w), 600)
 		tt.Frame()
 		img := tt.Image()
 		s := float32(img.Bounds().Dx()) / float32(w)

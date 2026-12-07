@@ -5,7 +5,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -14,25 +13,52 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-func squareTestApp() *app {
+func squareTestApp() (*app, <-chan func()) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.featured = []qqmusic.Playlist{{ID: 900, Name: "精选测试歌单"}}
 	a.daily = []qqmusic.Track{{ID: 101, Name: "今日歌曲", Duration: 180000}}
-	var mu sync.Mutex
-	a.postFn = func(fn func()) {
-		mu.Lock()
-		defer mu.Unlock()
+	posted := make(chan func(), 64)
+	a.postFn = func(fn func()) { posted <- fn }
+	return a, posted
+}
+
+func applySquarePost(t *testing.T, posted <-chan func()) {
+	t.Helper()
+	select {
+	case fn := <-posted:
 		fn()
+	case <-time.After(5 * time.Second):
+		t.Fatal("square request did not deliver a result")
 	}
-	return a
+}
+
+func settleSquare(t *testing.T, a *app, posted <-chan func()) {
+	t.Helper()
+	loading := func() bool {
+		square := &a.square
+		if square.tabsLoading || square.tagsLoading || square.feedPage.loading || len(square.basicLoading) > 0 {
+			return true
+		}
+		for _, category := range square.cats {
+			if category.page.loading {
+				return true
+			}
+		}
+		return false
+	}
+	for loading() {
+		applySquarePost(t, posted)
+	}
 }
 
 // Home's 精选歌单 section opens 歌单广场, and returning from a playlist restores the square's tab and scroll position.
 func TestHomeOpensPlaylistSquareAndRestoresScroll(t *testing.T) {
 	tabsHook, tagsHook, feedHook := readSquareTabs, readSquareAllTags, readSquareFeed
+	basicHook := readCategoryBasic
 	defer func() {
 		readSquareTabs, readSquareAllTags, readSquareFeed = tabsHook, tagsHook, feedHook
+		readCategoryBasic = basicHook
 	}()
 
 	var items []qqmusic.Playlist
@@ -55,8 +81,9 @@ func TestHomeOpensPlaylistSquareAndRestoresScroll(t *testing.T) {
 		head := []qqmusic.Playlist{{ID: 1001, Name: "编辑推荐歌单"}, {ID: 2000, Name: "广场歌单 01"}}
 		return qqmusic.SquareFeedPage{Head: head, Items: items, HasMore: false, Limit: 400}, nil
 	}
+	readCategoryBasic = func(id int64) (qqmusic.CategoryInfo, error) { return qqmusic.CategoryInfo{ID: id}, nil }
 
-	a := squareTestApp()
+	a, posted := squareTestApp()
 	a.playlists[2015] = &qqmusic.Playlist{ID: 2015, Name: "广场歌单 16", Tracks: []qqmusic.Track{{ID: 1, Name: "曲目"}}}
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -68,6 +95,7 @@ func TestHomeOpensPlaylistSquareAndRestoresScroll(t *testing.T) {
 	if err := tt.Click("歌单广场"); err != nil {
 		t.Fatal(err)
 	}
+	settleSquare(t, a, posted)
 	tt.Frame()
 	if a.route.page != pageSquare {
 		t.Fatalf("opened %+v, want pageSquare", a.route)
@@ -80,10 +108,10 @@ func TestHomeOpensPlaylistSquareAndRestoresScroll(t *testing.T) {
 		t.Fatal("推荐 tab should not embed 编辑精选 playlists")
 	}
 
-	tt.Scroll(700, 500, 0, 500)
+	tt.Scroll(ui.Point{X: 700, Y: 500}, 0, 500)
 	tt.Advance(time.Second)
 	tt.Frame()
-	scrolledY := a.squareScrollState().Y
+	scrolledY := a.squareScrollState().Y()
 	if scrolledY <= 0 {
 		t.Fatal("square page did not scroll")
 	}
@@ -172,22 +200,9 @@ func TestPlaylistSquareTabsEditorialOfficialAndAI(t *testing.T) {
 		}, nil
 	}
 
-	a := squareTestApp()
-	ready := make(chan struct{}, 8)
-	basePost := a.postFn
-	a.postFn = func(fn func()) {
-		basePost(func() {
-			fn()
-			if len(a.square.tabs) > 0 && a.square.basics[squareOfficialCatID] != nil {
-				select {
-				case ready <- struct{}{}:
-				default:
-				}
-			}
-		})
-	}
+	a, posted := squareTestApp()
 	a.open(route{page: pageSquare})
-	<-ready
+	settleSquare(t, a, posted)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
@@ -215,6 +230,7 @@ func TestPlaylistSquareTabsEditorialOfficialAndAI(t *testing.T) {
 	if err := tt.Click("AI歌单"); err != nil {
 		t.Fatal(err)
 	}
+	settleSquare(t, a, posted)
 	tt.Frame()
 	if !a.square.activeAI || a.square.activeID != 9527 {
 		t.Fatalf("unexpected AI state: %+v", a.square)
@@ -227,10 +243,12 @@ func TestPlaylistSquareTabsEditorialOfficialAndAI(t *testing.T) {
 	if err := tt.Click("官方歌单"); err != nil {
 		t.Fatal(err)
 	}
+	settleSquare(t, a, posted)
 	tt.Frame()
 	if err := tt.Click("韩语"); err != nil {
 		t.Fatal(err)
 	}
+	settleSquare(t, a, posted)
 	tt.Frame()
 	if a.square.activeID != 3406 || a.square.titleID != 3317 {
 		t.Fatalf("unexpected sub-category state: active=%d title=%d", a.square.activeID, a.square.titleID)
@@ -243,6 +261,7 @@ func TestPlaylistSquareTabsEditorialOfficialAndAI(t *testing.T) {
 	if err := tt.Click("华语"); err != nil {
 		t.Fatal(err)
 	}
+	settleSquare(t, a, posted)
 	tt.Frame()
 	if a.square.activeID != 3403 || a.square.titleID != 3317 {
 		t.Fatalf("unexpected sub-category state: active=%d title=%d", a.square.activeID, a.square.titleID)
@@ -288,20 +307,10 @@ func TestPlaylistSquareAllTagsPopover(t *testing.T) {
 		return qqmusic.CategoryPlaylistsPage{Items: []qqmusic.Playlist{{ID: 4901, Name: "安静钢琴曲"}}}, nil
 	}
 
-	a := squareTestApp()
-	tagsDone := make(chan struct{}, 8)
-	a.postFn = func(fn func()) {
-		fn()
-		if len(a.square.groups) > 0 {
-			select {
-			case tagsDone <- struct{}{}:
-			default:
-			}
-		}
-	}
+	a, posted := squareTestApp()
 	a.pl.Cue([]qqmusic.Track{{ID: 55, Name: "背景音乐", Duration: 180000}})
 	a.open(route{page: pageSquare})
-	<-tagsDone
+	settleSquare(t, a, posted)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
@@ -323,6 +332,7 @@ func TestPlaylistSquareAllTagsPopover(t *testing.T) {
 	if err := tt.Click("轻音乐"); err != nil {
 		t.Fatal(err)
 	}
+	settleSquare(t, a, posted)
 	tt.Frame()
 	if a.square.tagsOpen || a.square.activeID != 49 || !tt.HasText("安静钢琴曲") {
 		t.Fatalf("selecting 轻音乐 failed: tagsOpen=%v activeID=%d", a.square.tagsOpen, a.square.activeID)
@@ -335,7 +345,7 @@ func TestPlaylistSquareAllTagsPopover(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	info, ok := tt.Access("全部分类")
+	info, ok := tt.AccessNamed("全部分类")
 	if a.square.tagsOpen || !ok || !info.Focused {
 		t.Fatalf("Escape did not dismiss popover and restore focus: open=%v ok=%v focused=%v", a.square.tagsOpen, ok, info.Focused)
 	}
@@ -355,7 +365,6 @@ func TestPlaylistSquareAccountChangeDiscardsStaleResults(t *testing.T) {
 	}()
 
 	gate := make(chan struct{})
-	delivered := make(chan struct{})
 	readSquareTabs = func() ([]qqmusic.SquareTab, error) {
 		<-gate
 		return []qqmusic.SquareTab{{ID: -1, Name: "旧标签", Type: 1}}, nil
@@ -365,18 +374,11 @@ func TestPlaylistSquareAccountChangeDiscardsStaleResults(t *testing.T) {
 		return qqmusic.SquareFeedPage{}, nil
 	}
 
-	a := squareTestApp()
-	a.postFn = func(fn func()) {
-		fn()
-		select {
-		case delivered <- struct{}{}:
-		default:
-		}
-	}
-	a.loadSquare()
+	a, posted := squareTestApp()
+	a.loadSquareTabs()
 	a.square = squareState{gen: a.square.gen + 1}
 	close(gate)
-	<-delivered
+	applySquarePost(t, posted)
 	if len(a.square.tabs) != 0 {
 		t.Fatalf("stale tabs leaked across generation bump: %+v", a.square.tabs)
 	}
@@ -440,20 +442,24 @@ func TestSquareFrames(t *testing.T) {
 	}
 
 	saveShot := func(name string, dark, openTags, subCat bool, w, h int) {
-		a := squareTestApp()
+		a, posted := squareTestApp()
 		a.open(route{page: pageSquare})
-		tt := ui.NewTester(a.view, w, h)
+		settleSquare(t, a, posted)
+		tt := ui.NewTester(a.view, float32(w), float32(h))
 		tt.SetDark(dark)
 		tt.Frame()
 		if subCat {
 			a.selectSquareCategory(3317, 3317, "官方歌单", false)
+			settleSquare(t, a, posted)
 			tt.Frame()
 			a.selectSquareCategory(3403, 3317, "华语", false)
+			settleSquare(t, a, posted)
 			tt.Frame()
 		}
 		if openTags {
-			a.square.tagsOpen = true
-			tt.Frame()
+			if err := tt.Click("全部分类"); err != nil {
+				t.Fatal(err)
+			}
 		}
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()

@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/lyrics"
@@ -143,14 +144,14 @@ func desktopLyricWake(content desktopLyricContent, position time.Duration) time.
 }
 
 type desktopLyricViewState struct {
-	track                 int64
-	mid                   string
-	revision              uint64
-	current, previous     desktopLyricContent
-	changed, rowChanged   time.Time
-	seen                  time.Time
-	position              time.Duration
-	initialized           bool
+	track               int64
+	mid                 string
+	revision            uint64
+	current, previous   desktopLyricContent
+	changed, rowChanged time.Time
+	seen                time.Time
+	position            time.Duration
+	initialized         bool
 }
 
 type desktopLyricBlend struct {
@@ -160,15 +161,14 @@ type desktopLyricBlend struct {
 
 // Clear the outgoing sentence before revealing the new one, avoiding the
 // illegible double image of two outlined sentences crossfading in place.
-func (s *desktopLyricViewState) blend(c *ui.Context) desktopLyricBlend {
+func (s *desktopLyricViewState) blend(now time.Time) desktopLyricBlend {
 	if s.changed.IsZero() {
 		return desktopLyricBlend{currentAlpha: 1}
 	}
-	elapsed := max(0, c.Now().Sub(s.changed))
+	elapsed := max(0, now.Sub(s.changed))
 	if elapsed >= desktopLyricsFade {
 		return desktopLyricBlend{currentAlpha: 1}
 	}
-	c.After(min(time.Second/60, desktopLyricsFade-elapsed))
 	exit := time.Duration(0)
 	out := float32(0)
 	if s.previous.text != "" {
@@ -182,15 +182,14 @@ func (s *desktopLyricViewState) blend(c *ui.Context) desktopLyricBlend {
 		currentY: 4 * (1 - in), previousY: -2 * (1 - out)}
 }
 
-func (s *desktopLyricViewState) rowReveal(c *ui.Context, activeRow int, timed bool) float32 {
+func (s *desktopLyricViewState) rowReveal(now time.Time, activeRow int, timed bool) float32 {
 	if activeRow == 0 || timed || s.rowChanged.IsZero() {
 		return 1
 	}
-	elapsed := max(0, c.Now().Sub(s.rowChanged))
+	elapsed := max(0, now.Sub(s.rowChanged))
 	if elapsed >= desktopLyricsRowFade {
 		return 1
 	}
-	c.After(min(time.Second/60, desktopLyricsRowFade-elapsed))
 	p := float32(elapsed) / float32(desktopLyricsRowFade)
 	return 1 - (1-p)*(1-p)
 }
@@ -223,135 +222,254 @@ func (s *desktopLyricViewState) step(track int64, mid string, revision uint64, c
 	s.revision = revision
 }
 
-func (d *desktopLyrics) view(c *ui.Context) {
-	c.Root().Background(ui.Transparent)
-	if !d.a.settings.DesktopLyrics {
-		return
-	}
-	root := ui.Box(c.Key("desktop-lyrics")).Fill().TextColor(radixWhite(12))
-	state := ui.Local(root, "presentation", func() desktopLyricViewState { return desktopLyricViewState{} })
-	unlocked := !d.a.settings.DesktopLyricsLocked
-	if unlocked {
-		root.DragWindow()
-	}
-	hovered := unlocked && root.Hovered()
-	if hovered {
-		root.Background(radixBlack(4)).Radius(16).Border(1, radixWhite(2))
-	}
-	width, windowHeight := c.Size()
-	textWidth := max(width-48, 1)
-	size := d.fontSize()
-	content := desktopLyricContent{index: -1}
-	var track int64
-	var mid string
-	if tr := d.a.pl.Current(); tr != nil {
-		track, mid = tr.ID, tr.MID
-		lines, loaded := d.a.pl.Lyrics()
-		content = lyricAt(lines, loaded, d.a.pl.Position(), d.a.settings.DesktopLyricsDoubleLine, d.translationPolicy.get(lines, desktopLyricsTranslation))
-	}
-	position := d.a.pl.Position()
-	playing := d.a.pl.Playing()
-	state.step(track, mid, d.revision, content, position, c.Now(), playing, c.Preferences().ReduceMotion)
-	blend := state.blend(c)
-	reveal := state.rowReveal(c, content.activeRow, content.secondaryLine.Timed)
-	color := d.a.settings.desktopLyricsColor()
-	family := d.a.settings.LyricsFont
-	if family == "" {
-		family = c.Theme().Font
-	}
-	current := desktopLyricsLayoutsWithFont(c, content, position, size, textWidth, color, reveal, family)
-	previous := desktopLyricsLayoutsWithFont(c, state.previous, position, size, textWidth, color, 1, family)
-	height := max(current.height, previous.height)
-	d.fitHeight(float64(desktopLyricsToolbarHeight + height + 28))
-	// Use the committed viewport until the deferred native resize completes.
-	// A layout-height change must not move a line for that intervening frame.
-	bodyHeight := max(0, windowHeight-desktopLyricsToolbarHeight-28)
-	root.Children(func() {
-		ui.Box(c.Key("toolbar-space")).Absolute().Top(4).Left(16).Right(16).Height(36).Children(func() {
-			if hovered {
-				d.toolbar(c)
+func (s *desktopLyricViewState) nextFrame(now time.Time, next time.Duration) time.Duration {
+	for _, delay := range []time.Duration{
+		desktopLyricsFade - now.Sub(s.changed),
+		desktopLyricsRowFade - now.Sub(s.rowChanged),
+	} {
+		if delay > 0 {
+			delay = min(time.Second/60, delay)
+			if next <= 0 || delay < next {
+				next = delay
 			}
-		})
-		body := ui.Box(c.Key("lyric-body")).Absolute().Top(desktopLyricsToolbarHeight).Left(24).Right(24).Height(bodyHeight).Label(content.text)
-		if unlocked {
-			body.Cursor(ui.CursorGrab)
 		}
-		body.Children(func() {
-			drawDesktopLyricLayers(c, current, previous, bodyHeight, blend)
-		})
-		if unlocked {
-			d.widthGrips(c, hovered)
-		}
-	})
-	if playing {
-		if next := desktopLyricWake(content, position); next > 0 {
-			c.After(next)
-		}
+	}
+	return next
+}
+
+type externalLyricsRevision struct{ value *ui.Signal[uint64] }
+
+func (rev *externalLyricsRevision) signal() *ui.Signal[uint64] {
+	if rev.value == nil {
+		rev.value = ui.NewSignal(uint64(0))
+	}
+	return rev.value
+}
+
+func (rev *externalLyricsRevision) refresh() {
+	if rev.value != nil {
+		rev.value.Set(rev.value.Peek() + 1)
 	}
 }
 
-func drawDesktopLyricLayers(c *ui.Context, current, previous desktopLyricLayouts, height float32, blend desktopLyricBlend) {
-	layer := func(key string, layout desktopLyricLayouts, alpha, offset float32) {
-		alpha *= layout.opacity
-		if layout.text == nil || alpha <= 0 {
-			return
+// Follow lyric boundaries and word advances without requesting idle frames.
+// Replacing the playback snapshot cancels the old clock wakeup.
+func watchExternalLyrics(c *ui.Context, observe func(), render func() time.Duration) {
+	var stop func()
+	var update func()
+	update = func() {
+		if stop != nil {
+			stop()
+			stop = nil
 		}
-		ui.Box(c.Key(key)).Absolute().Top(0).Left(0).Right(0).Height(height).Opacity(alpha).
-			Draw(func(p *ui.Painter, r ui.Rect) {
-				// The window keeps its bottom edge when it fits a shorter line.
-				// Bottom-align both blocks so removing the old height cannot
-				// make the new sentence jump after the transition completes.
-				r.Y += r.H - layout.height + offset
-				layout.draw(p, r, 1)
-			})
+		if next := render(); next > 0 && !c.WindowHidden().Peek() {
+			stop = c.After(next, update)
+		}
 	}
-	layer("previous", previous, blend.previousAlpha, blend.previousY)
-	layer("current", current, blend.currentAlpha, blend.currentY)
+	ui.WatchFunc(func() struct{} {
+		observe()
+		c.Size().Get()
+		c.WindowHidden().Get()
+		c.Preferences()
+		c.Theme()
+		return struct{}{}
+	}, func(_, _ struct{}) { update() }, nil)
+	ui.OnCleanup(func() {
+		if stop != nil {
+			stop()
+		}
+	})
+}
+
+type desktopLyricPresentation struct {
+	content           string
+	current, previous desktopLyricLayouts
+	blend             desktopLyricBlend
+}
+
+func (d *desktopLyrics) observeView() {
+	d.viewRevision.signal().Get()
+	d.a.viewRevision()
+}
+
+func (d *desktopLyrics) view() {
+	c := ui.Current()
+	c.Root().Style(style.Background(style.Transparent))
+	ui.Show(func() bool {
+		d.observeView()
+		return d.a.settings.DesktopLyrics
+	}, func() {
+		d.lyricPanel(c)
+	})
+}
+
+func (d *desktopLyrics) lyricPanel(c *ui.Context) {
+	var state desktopLyricViewState
+	var cache externalLyricLayoutCache
+	presentation := ui.NewSignalFunc(desktopLyricPresentation{}, nil)
+	hovered := ui.NewSignal(false)
+	unlocked := func() bool {
+		d.observeView()
+		return !d.a.settings.DesktopLyricsLocked
+	}
+	showTools := func() bool { return unlocked() && hovered.Get() }
+	root := ui.Box().Key("desktop-lyrics").Style(style.Width(style.Fill), style.Height(style.Fill), style.TextColor(radixWhite(12)),
+		style.Dynamic(func() style.Attr {
+			if showTools() {
+				return style.Of(style.Background(radixBlack(4)), style.Radius(16), style.BorderWidth(1), style.BorderColor(radixWhite(2)))
+			}
+			return style.Attr{}
+		})).DragWindow().OnHover(hovered.Set)
+	root.Children(func() {
+		ui.Box().Key("toolbar-space").Style(style.Position(style.Absolute), style.Top(4), style.Left(16), style.Right(16), style.Height(36)).Children(func() {
+			ui.Show(showTools, d.toolbar)
+		})
+		// Anchor drawing to the committed viewport while the native window
+		// catches up to a different text block height.
+		ui.Box().Key("lyric-body").Style(style.Position(style.Absolute), style.Top(desktopLyricsToolbarHeight),
+			style.Left(24), style.Right(24), style.Bottom(28), style.Dynamic(func() style.Attr {
+				if unlocked() {
+					return style.Cursor(style.CursorGrab)
+				}
+				return style.Attr{}
+			})).Label(func() string { return presentation.Get().content }).Children(func() {
+			desktopLyricLayer("previous", func() (desktopLyricLayouts, float32, float32) {
+				v := presentation.Get()
+				return v.previous, v.blend.previousAlpha, v.blend.previousY
+			})
+			desktopLyricLayer("current", func() (desktopLyricLayouts, float32, float32) {
+				v := presentation.Get()
+				return v.current, v.blend.currentAlpha, v.blend.currentY
+			})
+		})
+		ui.Show(unlocked, func() { d.widthGrips(showTools) })
+	})
+	watchExternalLyrics(c, d.observeView, func() time.Duration {
+		var track int64
+		var mid string
+		content := desktopLyricContent{index: -1}
+		now, position := c.Now(), d.a.pl.Position()
+		if tr := d.a.pl.Current(); tr != nil {
+			track, mid = tr.ID, tr.MID
+			lines, loaded := d.a.pl.Lyrics()
+			content = lyricAt(lines, loaded, position, d.a.settings.DesktopLyricsDoubleLine, d.translationPolicy.get(lines, desktopLyricsTranslation))
+		}
+		playing := d.a.pl.Playing()
+		state.step(track, mid, d.revision, content, position, now, playing, c.Preferences().ReduceMotion)
+		width := max(c.Size().Peek().Width-48, 1)
+		size, color := d.fontSize(), d.a.settings.desktopLyricsColor()
+		family := d.a.settings.LyricsFont
+		if family == "" {
+			family = c.Theme().Font
+		}
+		reveal := state.rowReveal(now, content.activeRow, content.secondaryLine.Timed)
+		current := cache.desktopLayouts(content, position, size, width, color, reveal, family)
+		previous := cache.desktopLayouts(state.previous, position, size, width, color, 1, family)
+		d.fitHeight(float64(desktopLyricsToolbarHeight + max(current.height, previous.height) + 28))
+		presentation.Set(desktopLyricPresentation{content.text, current, previous, state.blend(now)})
+		var next time.Duration
+		if playing {
+			next = desktopLyricWake(content, position)
+		}
+		return state.nextFrame(now, next)
+	})
+}
+
+func desktopLyricLayer(key string, snapshot func() (desktopLyricLayouts, float32, float32)) {
+	var layout desktopLyricLayouts
+	var offset float32
+	layer := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Opacity(func() float32 {
+		layout, alpha, _ := snapshot()
+		return alpha * layout.opacity
+	})).Draw(func(p *ui.Painter, r ui.Rect) {
+		r.Y += r.H - layout.height + offset
+		layout.draw(p, r, 1)
+	})
+	ui.Effect(func() {
+		layout, _, offset = snapshot()
+		layer.Repaint()
+	})
+}
+
+func drawDesktopLyricLayers(current, previous desktopLyricLayouts, height float32, blend desktopLyricBlend) {
+	ui.Box().Style(style.Width(style.Fill), style.Height(height)).Children(func() {
+		// Static presentation used by the frame probes.
+		layer := func(key string, layout desktopLyricLayouts, alpha, offset float32) {
+			ui.Box().Key(key).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Opacity(alpha*layout.opacity)).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					r.Y += r.H - layout.height + offset
+					layout.draw(p, r, 1)
+				})
+		}
+		layer("previous", previous, blend.previousAlpha, blend.previousY)
+		layer("current", current, blend.currentAlpha, blend.currentY)
+	})
 }
 
 var desktopLyricsLockIcon = strokeIcon(`<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>`)
 var desktopLyricsMinusIcon = strokeIcon(`<path d="M5 12h14"/>`)
 
-func (d *desktopLyrics) toolbar(c *ui.Context) {
-	ui.Row(c.Key("toolbar")).Height(36).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Padding(1, 6).Gap(2).AlignItems(ui.Center).Radius(12).Background(radixBlack(10)).Border(1, radixWhite(3)).Children(func() {
-			desktopLyricsButton(c.Key("previous"), iconPrev, "上一首").OnClick(func() { d.a.pl.Prev(); d.a.redraw() })
-			icon := iconPlay
-			if d.a.pl.Playing() {
-				icon = iconPause
-			}
-			desktopLyricsButton(c.Key("play"), icon, "播放/暂停").OnClick(func() { d.a.pl.TogglePlay(); d.a.redraw() })
-			desktopLyricsButton(c.Key("next"), iconNext, "下一首").OnClick(func() { d.a.pl.Next(); d.a.redraw() })
-			ui.Box(c).Width(1).Height(16).Background(radixWhite(4)).MarginX(5)
-			desktopLyricsButton(c.Key("smaller"), desktopLyricsMinusIcon, "减小桌面歌词字号").Disabled(d.fontSize() <= 18).OnClick(func() { d.setFontSize(d.fontSize() - 2) })
-			desktopLyricsButton(c.Key("larger"), iconPlus, "增大桌面歌词字号").Disabled(d.fontSize() >= 64).OnClick(func() { d.setFontSize(d.fontSize() + 2) })
-			desktopLyricsButton(c.Key("lock"), desktopLyricsLockIcon, "锁定桌面歌词").OnClick(func() { d.setLocked(true) })
-			desktopLyricsButton(c.Key("close"), iconX, "关闭桌面歌词").OnClick(d.close)
+func (d *desktopLyrics) toolbar() {
+	ui.Row().Key("toolbar").Style(style.Height(36), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Padding(1, 6), style.Gap(2), style.Align(style.Center), style.Radius(12), style.Background(radixBlack(10)), style.BorderWidth(1), style.BorderColor(radixWhite(3))).Children(func() {
+			desktopLyricsButton(iconPrev, "上一首").OnClick(func() { d.a.pl.Prev(); d.a.redraw() })
+			desktopLyricsButton(func() *ui.SVG {
+				d.observeView()
+				if d.a.pl.Playing() {
+					return iconPause
+				}
+				return iconPlay
+			}, "播放/暂停").OnClick(func() { d.a.pl.TogglePlay(); d.a.redraw() })
+			desktopLyricsButton(iconNext, "下一首").OnClick(func() { d.a.pl.Next(); d.a.redraw() })
+			ui.Box().Style(style.Width(1), style.Height(16), style.Background(radixWhite(4)), style.Margin(0, 5, 0, 5))
+			desktopLyricsButton(desktopLyricsMinusIcon, "减小桌面歌词字号").Disabled(func() bool {
+				d.observeView()
+				return d.fontSize() <= 18
+			}).OnClick(func() { d.setFontSize(d.fontSize() - 2) })
+			desktopLyricsButton(iconPlus, "增大桌面歌词字号").Disabled(func() bool {
+				d.observeView()
+				return d.fontSize() >= 64
+			}).OnClick(func() { d.setFontSize(d.fontSize() + 2) })
+			desktopLyricsButton(desktopLyricsLockIcon, "锁定桌面歌词").OnClick(func() { d.setLocked(true) })
+			desktopLyricsButton(iconX, "关闭桌面歌词").OnClick(d.close)
 		})
 	})
 }
 
-func desktopLyricsButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	button := ui.ButtonBase(c).Size(32, 32).Center().Radius(8).Label(label).Tooltip(label).TextColor(radixWhite(12))
-	if button.Hovered() || button.FocusVisible() {
-		button.Background(radixWhite(3))
-	}
-	if button.Pressed() {
-		button.Background(radixWhite(4))
-	}
-	return button.Children(func() { ui.Icon(c, icon).Size(17, 17) })
+func desktopLyricsButton[V ui.SVGValue](icon V, label string) ui.Element {
+	return ui.ButtonBase().Style(style.Width(32), style.Height(32), style.Align(style.Center), style.Justify(style.Center),
+		style.Radius(8), style.TextColor(radixWhite(12)),
+		style.Hover(style.Background(radixWhite(3))), style.FocusVisible(style.Background(radixWhite(3))),
+		style.Pressed(style.Background(radixWhite(4)))).
+		Label(label).Tooltip(label).Children(func() { ui.Icon(icon).Style(style.Width(17), style.Height(17)) })
 }
 
-func (d *desktopLyrics) widthGrips(c *ui.Context, shown bool) {
-	grip := ui.ButtonBase(c.Key("width-grip")).Absolute().Right(0).Top(desktopLyricsToolbarHeight).Bottom(8).Width(16).Cursor(ui.CursorResizeEW).Label("调整桌面歌词宽度")
-	if shown {
-		grip.Draw(func(p *ui.Painter, r ui.Rect) {
+func (d *desktopLyrics) widthGrips(shown func() bool) {
+	var lastX float32
+	var dragging, visible bool
+	grip := ui.ButtonBase().Key("width-grip").Style(style.Position(style.Absolute), style.Right(0),
+		style.Top(desktopLyricsToolbarHeight), style.Bottom(8), style.Width(16), style.Cursor(style.CursorResizeEW)).
+		Label("调整桌面歌词宽度").OnPointer(func(event ui.PointerEvent) {
+		if event.Button != 0 {
+			return
+		}
+		switch event.Kind {
+		case ui.PointerPress:
+			dragging, lastX = true, event.Window.X
+		case ui.PointerMove:
+			if dragging && event.Window.X != lastX {
+				d.resizeWidth(float64(event.Window.X - lastX))
+				lastX = event.Window.X
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			dragging = false
+		}
+	}).Draw(func(p *ui.Painter, r ui.Rect) {
+		if visible {
 			p.Fill(ui.Rect{X: r.X + 7, Y: r.Y + r.H/2 - 12, W: 2, H: 24}, radixWhite(5), 1)
-		})
-	}
-	if dx, _, dragging := grip.Dragged(); dragging && dx != 0 {
-		d.resizeWidth(float64(dx))
-	}
+		}
+	})
+	ui.Effect(func() { visible = shown(); grip.Repaint() })
 }
 
 type desktopLyricLayouts struct {
@@ -359,33 +477,31 @@ type desktopLyricLayouts struct {
 	previewOutline, preview                        *ui.TextLayout
 	originalHeight, height                         float32
 	opacity                                        float32
-	previewColor                                   ui.Color
-	wordColors, previewWordColors                  []ui.Color
+	color, previewColor                            style.Color
+	words, previewWords                            *lyricWordGeometry
+	wordColors, previewWordColors                  []style.Color
 }
 
-func desktopLyricsLayouts(c *ui.Context, content desktopLyricContent, position time.Duration, size, width float32, color ui.Color) desktopLyricLayouts {
-	return desktopLyricsLayoutsAt(c, content, position, size, width, color, 1)
+func (cache *externalLyricLayoutCache) desktopLayoutsDefault(content desktopLyricContent, position time.Duration, size, width float32, color style.Color) desktopLyricLayouts {
+	return cache.desktopLayouts(content, position, size, width, color, 1, "")
 }
 
-func desktopLyricsLayoutsAt(c *ui.Context, content desktopLyricContent, position time.Duration, size, width float32, color ui.Color, rowReveal float32) desktopLyricLayouts {
-	return desktopLyricsLayoutsWithFont(c, content, position, size, width, color, rowReveal, c.Theme().Font)
-}
-
-func desktopLyricsLayoutsWithFont(c *ui.Context, content desktopLyricContent, position time.Duration, size, width float32, color ui.Color, rowReveal float32, family string) desktopLyricLayouts {
+func (cache *externalLyricLayoutCache) desktopLayouts(content desktopLyricContent, position time.Duration, size, width float32, color style.Color, rowReveal float32, family string) desktopLyricLayouts {
 	if content.text == "" {
 		return desktopLyricLayouts{}
 	}
-	font := ui.Font{Family: family, Size: size, Weight: 700, LineHeight: 1.3}
-	shape := ui.TextShape{Width: width, Align: ui.Center}
+	font := lyricFont{Family: family, Size: size, Weight: 700, LineHeight: 1.3}
+	shape := ui.TextShape{Width: width, Align: style.Center}
 	text := content.text
 	// Rich-text spans use zero alpha to mean inherited color. Apply the
 	// user's opacity to the complete layer, including its outline, instead.
 	opacity := float32(color.A) / 255
-	color = ui.RGB(color.R, color.G, color.B)
-	layout := desktopLyricLayouts{outline: retainedLyricText(c, text, font, shape, ui.Color{}), opacity: opacity}
+	color = style.RGB(color.R, color.G, color.B)
+	layout := desktopLyricLayouts{outline: cache.retainedText(text, font, shape), opacity: opacity, color: desktopLyricWordColor(color, 1)}
 	if content.line.Timed && len(content.line.Words) > 0 {
-		layout.text = retainedLyricWords(c, content.line.Words, font, shape, false).layout
-		layout.wordColors = make([]ui.Color, len(content.line.Words))
+		layout.words = cache.retainedWords(content.line.Words, font, shape, false, 0)
+		layout.text = layout.words.layout
+		layout.wordColors = make([]style.Color, len(content.line.Words))
 		for i, word := range content.line.Words {
 			progress := float32(1)
 			if content.activeRow == 0 {
@@ -394,21 +510,21 @@ func desktopLyricsLayoutsWithFont(c *ui.Context, content desktopLyricContent, po
 			layout.wordColors[i] = desktopLyricWordColor(color, progress)
 		}
 	} else {
-		layout.text = retainedLyricText(c, text, font, shape, desktopLyricWordColor(color, 1))
+		layout.text = layout.outline
 	}
-	_, layout.originalHeight = layout.text.Size()
+	layout.originalHeight = layout.text.Height
 	layout.height = layout.originalHeight
 	if content.translation != "" {
 		font.Size, font.Weight = size*0.625, 500
-		layout.translationOutline = retainedLyricText(c, content.translation, font, shape, ui.Color{})
+		layout.translationOutline = cache.retainedText(content.translation, font, shape)
 		layout.translation = layout.translationOutline
-		_, h := layout.translation.Size()
-		layout.height += h + 6
+		layout.height += layout.translation.Height + 6
 	} else if content.preview != "" {
-		layout.previewOutline = retainedLyricText(c, content.preview, font, shape, ui.Color{})
+		layout.previewOutline = cache.retainedText(content.preview, font, shape)
 		if content.secondaryLine.Timed && len(content.secondaryLine.Words) > 0 {
-			layout.preview = retainedLyricWords(c, content.secondaryLine.Words, font, shape, false).layout
-			layout.previewWordColors = make([]ui.Color, len(content.secondaryLine.Words))
+			layout.previewWords = cache.retainedWords(content.secondaryLine.Words, font, shape, false, 0)
+			layout.preview = layout.previewWords.layout
+			layout.previewWordColors = make([]style.Color, len(content.secondaryLine.Words))
 			for i, word := range content.secondaryLine.Words {
 				progress := float32(0)
 				if content.activeRow == 1 {
@@ -422,15 +538,9 @@ func desktopLyricsLayoutsWithFont(c *ui.Context, content desktopLyricContent, po
 				progress = rowReveal
 			}
 			layout.previewColor = desktopLyricWordColor(color, progress)
-			if progress > 0 && progress < 1 {
-				// Avoid reshaping intermediate colors during the brief untimed row reveal.
-				layout.preview = layout.previewOutline
-			} else {
-				layout.preview = retainedLyricText(c, content.preview, font, shape, layout.previewColor)
-			}
+			layout.preview = layout.previewOutline
 		}
-		_, h := layout.preview.Size()
-		layout.height += h + 6
+		layout.height += layout.preview.Height + 6
 	}
 	return layout
 }
@@ -448,22 +558,26 @@ func (layout desktopLyricLayouts) draw(p *ui.Painter, r ui.Rect, alpha float32) 
 	if layout.text == nil || alpha <= 0 {
 		return
 	}
-	draw := func(outline, text *ui.TextLayout, y float32, color ui.Color, colors []ui.Color) {
+	draw := func(outline, text *ui.TextLayout, y float32, color style.Color, words *lyricWordGeometry, colors []style.Color) {
 		if text == nil {
 			return
 		}
-		p.TextLayout(outline, r.X, y+2, radixBlack(7).Alpha(0.5*alpha))
+		p.Text(outline, r.X, y+2, radixBlack(7).Alpha(0.5*alpha))
 		stroke := radixBlack(12).Alpha(0.95 * alpha)
 		for _, off := range desktopLyricOutlineOffsets {
-			p.TextLayout(outline, r.X+off.X, y+off.Y, stroke)
+			p.Text(outline, r.X+off.X, y+off.Y, stroke)
 		}
-		p.TextLayoutColors(text, r.X, y, color, colors)
+		if words != nil {
+			words.draw(p, r.X, y, color, colors)
+		} else {
+			p.Text(text, r.X, y, color)
+		}
 	}
-	draw(layout.outline, layout.text, r.Y, radixWhite(12), layout.wordColors)
-	draw(layout.translationOutline, layout.translation, r.Y+layout.originalHeight+6, radixGray(true, 12), nil)
+	draw(layout.outline, layout.text, r.Y, layout.color, layout.words, layout.wordColors)
+	draw(layout.translationOutline, layout.translation, r.Y+layout.originalHeight+6, radixGray(true, 12), nil, nil)
 	previewColor := layout.previewColor
-	if previewColor == (ui.Color{}) {
+	if previewColor == (style.Color{}) {
 		previewColor = radixWhite(12)
 	}
-	draw(layout.previewOutline, layout.preview, r.Y+layout.originalHeight+6, previewColor, layout.previewWordColors)
+	draw(layout.previewOutline, layout.preview, r.Y+layout.originalHeight+6, previewColor, layout.previewWords, layout.previewWordColors)
 }

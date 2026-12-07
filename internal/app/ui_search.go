@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -292,65 +293,65 @@ func (a *app) clearSearchHistory() {
 	a.settings.save()
 }
 
-func (a *app) searchPage(c *ui.Context) {
+func (a *app) searchPage() {
 	r := a.route
 	d := a.searches[r]
-	header := func(c *ui.Context) { a.searchHeader(c, d) }
+	header := func() { a.searchHeader(d) }
 	more := func() { a.moreResults(r, d) }
 	if r.kind == qqmusic.SearchSongs || r.kind == searchMine {
 		if !d.page.loaded && d.page.loading {
-			a.trackSkeleton(c, a.pageShimmer(c), true, header)
+			a.trackSkeleton(a.pageShimmer(), true, header)
 			return
 		}
-		a.trackRows(c, d.res.Songs, true, header, func(c *ui.Context) {
-			a.pageFoot(c, &d.page, more)
-			a.searchEmpty(c, d)
+		a.trackRows(d.res.Songs, true, header, func() {
+			a.pageFoot(&d.page, more)
+			a.searchEmpty(d)
 		})
 		return
 	}
-	a.scrollPageRows(c, func(allowHover bool, glide *hoverGlideTarget) {
-		header(c)
+	a.scrollPageRows(func(allowHover func() bool, glide *hoverGlideTarget) {
+		header()
 		res := &d.res
 		switch r.kind {
 		case qqmusic.SearchArtists:
-			ui.Grid(c).Columns(a.columns(c, 132)).GapX(20).GapY(28).Children(func() {
+			ui.Box().Style(style.Columns(style.Repeat(a.columns(132), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range res.Artists {
-					a.artistCard(c.Key(res.Artists[i].ID), &res.Artists[i])
+					a.artistCard(&res.Artists[i])
 				}
 			})
 		case qqmusic.SearchAlbums:
-			a.albumGrid(c, res.Albums)
+			a.albumGrid(res.Albums)
 		case qqmusic.SearchUsers:
 			for i := range res.Users {
-				a.userRow(c.Key(res.Users[i].UserID), &res.Users[i], allowHover, glide)
+				a.userRow(&res.Users[i], allowHover, glide)
 			}
 		case qqmusic.SearchPodcasts:
 			for i := range res.Podcasts {
-				a.podcastRow(c.Key(res.Podcasts[i].ID), &res.Podcasts[i], allowHover, glide)
+				a.podcastRow(&res.Podcasts[i], allowHover, glide)
 			}
 		}
 		if !d.page.loaded && d.page.loading {
-			a.playlistCardsSkeleton(c, a.pageShimmer(c), a.columns(c, 156), 156, false)
+			a.playlistCardsSkeleton(a.pageShimmer(), a.columns(156), 156, false)
 			return
 		}
-		a.pageFoot(c, &d.page, more)
-		a.searchEmpty(c, d)
+		a.pageFoot(&d.page, more)
+		a.searchEmpty(d)
 	})
 }
 
-func (a *app) searchEmpty(c *ui.Context, d *searchData) {
+func (a *app) searchEmpty(d *searchData) {
 	if d.page.loaded && d.res.Len() == 0 {
 		if a.route.kind == searchMine && a.profile == nil {
-			a.empty(c, "登录后即可搜索我的歌单")
+			a.empty("登录后即可搜索我的歌单")
 			return
 		}
-		a.empty(c, "没有找到相关结果")
+		a.empty("没有找到相关结果")
 	}
 }
 
 // searchHeader is what was searched for, how many it found, and the tabs
 // of what it may look for instead.
-func (a *app) searchHeader(c *ui.Context, d *searchData) {
+func (a *app) searchHeader(d *searchData) {
 	r := a.route
 	sub := "搜索"
 	at := 0
@@ -362,39 +363,40 @@ func (a *app) searchHeader(c *ui.Context, d *searchData) {
 			}
 		}
 	}
-	a.heading(c, "“"+r.query+"”", sub)
-	ui.Row(c).Margin(0, 0, 18, 0).Children(func() {
+	a.heading("“"+r.query+"”", sub)
+	ui.Row().Style(style.Margin(0, 0, 18, 0)).Children(func() {
 		labels := make([]string, len(searchKinds))
 		for i, k := range searchKinds {
 			labels[i] = k.label
 		}
-		if segmented(c.Key("kind"), &at, labels...) {
+		segmented(&at, func() {
 			r.kind = searchKinds[at].kind
 			a.show(r)
-		}
+		}, labels...)
 	})
 }
 
 // artistCard is an artist's round photo over their name, opening their page.
-func (a *app) artistCard(c *ui.Context, ar *qqmusic.ArtistProfile) {
+func (a *app) artistCard(ar *qqmusic.ArtistProfile) {
 	p := a.pal
-	card := ui.ButtonBase(c).Column().Gap(10).AlignItems(ui.Stretch).FocusRing(false).Label(ar.Name)
-	hovered := card.Hovered()
+	card := ui.ButtonBase().Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch)).FocusRing(false).Label(ar.Name)
+	hovered := ui.NewSignal(false)
+	card.OnHover(hovered.Set)
 	card.Children(func() {
 		photo := ar.Avatar
 		if photo == "" {
 			photo = ar.PicURL
 		}
-		art := ui.Box(c).AspectRatio(1).Radius(999)
-		if hovered {
-			art.Shadow(0, 12, 28, -6, p.cardShade)
-		} else {
-			art.Shadow(0, 2, 8, -2, p.cardShade)
-		}
-		art.Children(func() { a.coverFill(c, photo, 400, 999) })
-		ui.Text(c, ar.Name).FontSize(13).FontWeight(500).SingleLine().AlignSelf(ui.Center)
+		art := ui.Box().Style(style.AspectRatio(1), style.Radius(999), style.Shadow(func() style.BoxShadow {
+			if hovered.Get() {
+				return style.BoxShadow{Y: 12, Blur: 28, Spread: -6, Color: p.cardShade}
+			}
+			return style.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: p.cardShade}
+		}))
+		art.Children(func() { a.coverFill(photo, 400, 999) })
+		ui.Text(ar.Name).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.AlignSelf(style.Center))
 	})
-	if card.Clicked() {
+	card.OnClick(func() {
 		a.open(route{page: pageArtist, id: ar.ID})
-	}
+	})
 }

@@ -21,9 +21,12 @@ type desktopLyrics struct {
 	desiredHeight     int
 	lastContentHeight int
 	revision          uint64
+	viewRevision      externalLyricsRevision
 	workAreaOverride  func(mygo.Rectangle) mygo.Rectangle
 	stopWorkArea      func()
 }
+
+func (d *desktopLyrics) refreshView() { d.viewRevision.refresh() }
 
 func supportsDesktopLyrics() bool {
 	return runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "linux"

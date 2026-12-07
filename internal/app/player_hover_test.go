@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/audio"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -44,35 +45,35 @@ func TestPlayerVolumePopoverInteraction(t *testing.T) {
 		t.Fatal("cannot target the volume speaker")
 	}
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if !a.volumeOpen {
 		t.Fatal("clicking the speaker did not open its popover")
 	}
-	tt.Move(10, 10)
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 	if !a.volumeOpen {
 		t.Fatal("moving away closed the explicitly opened volume popover")
 	}
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if a.volumeOpen {
 		t.Fatal("clicking the speaker again did not close the popover")
 	}
 	before := a.volume
-	tt.Wheel(x, y, 0, -40)
+	tt.Wheel(ui.Point{X: x, Y: y}, 0, -40, false, 0)
 	if a.volume <= before || a.volumeOpen {
 		t.Fatal("scrolling the speaker did not raise the volume locally with the popover closed")
 	}
 	if a.pl.Playing() || a.pl.Position() != 24*time.Second || a.nowPlaying {
 		t.Fatal("using the volume speaker changed playback or opened Now Playing")
 	}
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Key(0, ui.KeyEscape)
 	if a.volumeOpen {
 		t.Fatal("Escape did not dismiss the volume popover")
 	}
-	tt.ClickAt(x, y)
-	tt.ClickAt(10, 400)
+	tt.ClickAt(ui.Point{X: x, Y: y})
+	tt.ClickAt(ui.Point{X: 10, Y: 400})
 	if a.volumeOpen {
 		t.Fatal("clicking outside did not dismiss the volume popover")
 	}
@@ -81,9 +82,10 @@ func TestPlayerVolumePopoverInteraction(t *testing.T) {
 // Dragging and keyboard-adjusting the volume slider changes the volume without seeking or starting playback.
 func TestPlayerVolumeSliderInput(t *testing.T) {
 	a := playerHoverApp()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		ui.Column(c).Fill().Center().Children(func() { a.nativeVolumeSlider(c, popoverColors(a.pal.dark)) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { a.nativeVolumeSlider(popoverColors(a.pal.dark)) })
 	}, 100, 180)
 	tt.Frame()
 	r, ok := tt.Find("音量")
@@ -91,9 +93,9 @@ func TestPlayerVolumeSliderInput(t *testing.T) {
 		t.Fatal("cannot target the volume slider")
 	}
 	x, y := r.X+r.W/2, r.Y+r.H*0.2
-	tt.Press(x, r.Y+r.H*0.75)
-	tt.Move(x, y)
-	tt.Release(x, y)
+	tt.Press(ui.Point{X: x, Y: r.Y + r.H*0.75}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: y})
+	tt.Release(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if a.volume <= 0.75 || a.volume > 1 {
 		t.Fatalf("dragging the slider near its top left volume at %v", a.volume)
@@ -115,13 +117,14 @@ func TestPlayerVolumeScroll(t *testing.T) {
 			a := playerHoverApp()
 			a.volume = 0.5
 			a.pl.SetVolume(a.volume)
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				a.pal = paletteFor(c.Theme())
-				ui.Column(c).Fill().Center().Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					if control == "speaker" {
-						a.volumeButton(c, a.pal.muted)
+						a.volumeButton(a.pal.muted)
 					} else {
-						a.nativeVolumeSlider(c, popoverColors(a.pal.dark))
+						a.nativeVolumeSlider(popoverColors(a.pal.dark))
 					}
 				})
 			}, 100, 180)
@@ -150,9 +153,9 @@ func TestPlayerVolumeScroll(t *testing.T) {
 				{dy: 99, want: 0},
 			} {
 				if step.precise {
-					tt.Scroll(x, y, step.dx, step.dy)
+					tt.Scroll(ui.Point{X: x, Y: y}, step.dx, step.dy)
 				} else {
-					tt.Wheel(x, y, step.dx, step.dy)
+					tt.Wheel(ui.Point{X: x, Y: y}, step.dx, step.dy, false, 0)
 				}
 				if math.Abs(a.volume-step.want) > 1e-9 {
 					t.Fatalf("scroll (%v, %v), precise=%t: volume=%v, want %v", step.dx, step.dy, step.precise, a.volume, step.want)
@@ -192,10 +195,10 @@ func TestPlayerBarHoverFrames(t *testing.T) {
 					continue
 				}
 				a := playerHoverApp()
-				tt := ui.NewTester(a.view, width, 600)
+				tt := ui.NewTester(a.view, float32(width), 600)
 				tt.SetDark(dark)
 				tt.Frame()
-				tt.Move(10, 10)
+				tt.MoveTo(ui.Point{X: 10, Y: 10})
 				tt.Advance(time.Second)
 				tt.Frame()
 				if scene.label != "" {
@@ -204,13 +207,13 @@ func TestPlayerBarHoverFrames(t *testing.T) {
 						t.Fatalf("cannot target %s", scene.label)
 					}
 					x, y := r.X+r.W/2, r.Y+r.H/2
-					tt.Move(x, y)
+					tt.MoveTo(ui.Point{X: x, Y: y})
 					if scene.pressed {
-						tt.Press(x, y)
+						tt.Press(ui.Point{X: x, Y: y}, 0)
 					}
 					if scene.opened {
-						tt.ClickAt(x, y)
-						tt.Move(10, 10)
+						tt.ClickAt(ui.Point{X: x, Y: y})
+						tt.MoveTo(ui.Point{X: 10, Y: 10})
 					}
 					tt.Advance(250 * time.Millisecond)
 					tt.Frame()
@@ -271,11 +274,11 @@ func testScrubSeeksOnRelease(t *testing.T, effect string) {
 	y := bar.Y + bar.H/2
 	at := func(f float32) float32 { return bar.X + bar.W*f }
 
-	tt.Press(at(0.25), y)
+	tt.Press(ui.Point{X: at(0.25), Y: y}, 0)
 	tt.Frame()
-	tt.Move(at(0.6), y-40) // off the bar, above it
+	tt.MoveTo(ui.Point{X: at(0.6), Y: y - 40}) // off the bar, above it
 	tt.Frame()
-	tt.Move(at(1)+30, y+30) // past its end, below it
+	tt.MoveTo(ui.Point{X: at(1) + 30, Y: y + 30}) // past its end, below it
 	tt.Frame()
 	if pos := a.pl.Position(); pos > 10*time.Second {
 		t.Fatalf("seeked to %v while dragging", pos)
@@ -283,9 +286,9 @@ func testScrubSeeksOnRelease(t *testing.T, effect string) {
 	if a.pl.Current().ID != 7 {
 		t.Fatal("went to the next song while dragging")
 	}
-	tt.Move(at(0.6), y-40)
+	tt.MoveTo(ui.Point{X: at(0.6), Y: y - 40})
 	tt.Frame()
-	tt.Release(at(0.6), y-40)
+	tt.Release(ui.Point{X: at(0.6), Y: y - 40})
 	tt.Frame()
 	tt.Frame()
 	if pos := a.pl.Position(); pos < 110*time.Second || pos > 130*time.Second {
@@ -300,8 +303,8 @@ func TestSquigglyPausedSeek(t *testing.T) {
 	a.settings.setProgressEffect(progressSquiggly)
 	a.pl.Cue([]qqmusic.Track{{ID: 7, Name: "宝船", Duration: 200000}})
 	a.pl.Seek(40 * time.Second)
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.scrubber(c, &a.barScrub, radixSage(false, 5), radixGreen(false, 9), 16, ui.Color{}).Width(400)
+	tt := ui.NewTester(func() {
+		a.scrubber(&a.barScrub, radixSage(false, 5), radixGreen(false, 9), 16, s.Color{}).Style(s.Width(400))
 	}, 400, 48)
 	tt.Frame()
 	bar, ok := tt.Find("播放进度")
@@ -310,13 +313,13 @@ func TestSquigglyPausedSeek(t *testing.T) {
 	}
 	y := bar.Y + bar.H/2
 	x := bar.X + bar.W*0.75
-	tt.Press(bar.X+bar.W*0.2, y)
-	tt.Move(x, y+30)
+	tt.Press(ui.Point{X: bar.X + bar.W*0.2, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: y + 30})
 	tt.Frame()
 	if a.pl.Position() != 40*time.Second {
 		t.Fatal("paused seek committed before release")
 	}
-	tt.Release(x, y+30)
+	tt.Release(ui.Point{X: x, Y: y + 30})
 	tt.Frame()
 	if a.pl.Playing() || a.pl.Position() != 150*time.Second {
 		t.Fatalf("paused release: playing %v, position %v", a.pl.Playing(), a.pl.Position())
@@ -336,8 +339,8 @@ func TestScrubCanceledDrag(t *testing.T) {
 			a.settings.setProgressEffect(effect.id)
 			a.pl.Cue([]qqmusic.Track{{ID: 7, Name: "宝船", Duration: 200000}})
 			a.pl.Seek(40 * time.Second)
-			tt := ui.NewTester(func(c *ui.Context) {
-				a.scrubber(c, &a.barScrub, radixSage(false, 5), radixGreen(false, 9), 16, ui.Color{}).Width(400)
+			tt := ui.NewTester(func() {
+				a.scrubber(&a.barScrub, radixSage(false, 5), radixGreen(false, 9), 16, s.Color{}).Style(s.Width(400))
 			}, 400, 48)
 			tt.Frame()
 			bar, ok := tt.Find("播放进度")
@@ -346,8 +349,8 @@ func TestScrubCanceledDrag(t *testing.T) {
 			}
 			y := bar.Y + bar.H/2
 			x := bar.X + bar.W*0.75
-			tt.Press(bar.X+bar.W*0.2, y)
-			tt.Move(x, y+30)
+			tt.Press(ui.Point{X: bar.X + bar.W*0.2, Y: y}, 0)
+			tt.MoveTo(ui.Point{X: x, Y: y + 30})
 			tt.Frame()
 			tt.CancelPress()
 			tt.Frame()
@@ -355,9 +358,9 @@ func TestScrubCanceledDrag(t *testing.T) {
 			if a.pl.Position() != 40*time.Second || a.barScrub.held || a.barScrub.active || a.barScrub.v != 40 {
 				t.Fatalf("canceled drag: position %v, scrub %+v", a.pl.Position(), a.barScrub)
 			}
-			tt.Press(bar.X+bar.W*0.2, y)
-			tt.Move(x, y+30)
-			tt.Release(x, y+30)
+			tt.Press(ui.Point{X: bar.X + bar.W*0.2, Y: y}, 0)
+			tt.MoveTo(ui.Point{X: x, Y: y + 30})
+			tt.Release(ui.Point{X: x, Y: y + 30})
 			tt.Frame()
 			if a.pl.Playing() || a.pl.Position() != 150*time.Second {
 				t.Fatalf("next drag: playing %v, position %v", a.pl.Playing(), a.pl.Position())
@@ -383,11 +386,12 @@ func TestSquigglyFrames(t *testing.T) {
 		a.pl.Attach(out)
 		a.pl.Seek(80 * time.Second)
 		label := "播放"
-		tt := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(radixSage(dark, 1)).Padding(16, 24)
-			ui.Column(c).Fill().Gap(10).Children(func() {
-				ui.Text(c, label).FontSize(12).TextColor(radixSage(dark, 11))
-				a.scrubber(c, &a.barScrub, radixSage(dark, 5), radixGreen(dark, 9), 16, ui.Color{}).Width(552)
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(radixSage(dark, 1)), s.Padding(16, 24))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10)).Children(func() {
+				ui.Text(label).Style(s.FontSize(12), s.TextColor(radixSage(dark, 11)))
+				a.scrubber(&a.barScrub, radixSage(dark, 5), radixGreen(dark, 9), 16, s.Color{}).Style(s.Width(552))
 			})
 		}, 600, 76)
 		tt.SetScale(2)

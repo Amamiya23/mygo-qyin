@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/lyrics"
@@ -155,6 +156,8 @@ func TestNowPlayingLyricFontRelayout(t *testing.T) {
 	a := lyricSizeTestApp()
 	tt := lyricSizeTester(a, 1200, 800)
 	a.settings.LyricsFont = "serif"
+	a.refreshView()
+	a.redraw()
 	tt.Frame()
 	if a.lyricFont != "serif" || a.lyricAt != -2 {
 		t.Fatalf("font = %q, follow line = %d after font change", a.lyricFont, a.lyricAt)
@@ -181,13 +184,14 @@ func TestLyricLayoutsRetainStableLayers(t *testing.T) {
 				}
 				position := 1500 * time.Millisecond
 				var desktop desktopLyricLayouts
-				dt := ui.NewTester(func(c *ui.Context) {
-					desktop = desktopLyricsLayouts(c, content, position, 32, 300, radixPaper)
-				}, 320, 160)
-				dt.Frame()
+				var desktopCache externalLyricLayoutCache
+				updateDesktop := func() {
+					desktop = desktopCache.desktopLayoutsDefault(content, position, 32, 300, radixPaper)
+				}
+				updateDesktop()
 				firstDesktop := desktop
 				position = 2500 * time.Millisecond
-				dt.Frame()
+				updateDesktop()
 				if desktop.outline != firstDesktop.outline || desktop.translation != firstDesktop.translation || desktop.preview != firstDesktop.preview {
 					t.Fatal("playback reshaped a stable desktop lyric layer")
 				}
@@ -201,13 +205,14 @@ func TestLyricLayoutsRetainStableLayers(t *testing.T) {
 				for _, height := range []float32{28, 42} {
 					position = 1500 * time.Millisecond
 					var taskbar taskbarLyricLayout
-					tt := ui.NewTester(func(c *ui.Context) {
-						taskbar = makeTaskbarLyricLayout(c, content, position, true, height)
-					}, 280, int(height))
-					tt.Frame()
+					var taskbarCache externalLyricLayoutCache
+					updateTaskbar := func() {
+						taskbar = taskbarCache.taskbarLayoutDefault(content, position, true, height)
+					}
+					updateTaskbar()
 					firstTaskbar := taskbar
 					position = 2500 * time.Millisecond
-					tt.Frame()
+					updateTaskbar()
 					if taskbar.outline != firstTaskbar.outline || taskbar.secondary != firstTaskbar.secondary {
 						t.Fatal("playback reshaped a stable taskbar lyric layer")
 					}
@@ -229,25 +234,27 @@ func TestLyricLayoutsRetainStableLayers(t *testing.T) {
 		content := desktopLyricContent{line: first, secondaryLine: second, text: first.Text, preview: second.Text, index: 1, activeRow: 1}
 		position := 4500 * time.Millisecond
 		var desktop desktopLyricLayouts
-		dt := ui.NewTester(func(c *ui.Context) {
-			desktop = desktopLyricsLayouts(c, content, position, 32, 300, radixPaper)
-		}, 320, 160)
-		dt.Frame()
+		var desktopCache externalLyricLayoutCache
+		updateDesktop := func() {
+			desktop = desktopCache.desktopLayoutsDefault(content, position, 32, 300, radixPaper)
+		}
+		updateDesktop()
 		firstDesktop := desktop
 		position = 5500 * time.Millisecond
-		dt.Frame()
+		updateDesktop()
 		if desktop.preview != firstDesktop.preview || desktop.previewOutline != firstDesktop.previewOutline || desktop.previewWordColors[0] == firstDesktop.previewWordColors[0] {
 			t.Fatal("row 2 playback either reshaped preview geometry or failed to update word colors")
 		}
 		position = 4500 * time.Millisecond
 		var taskbar taskbarLyricLayout
-		tt := ui.NewTester(func(c *ui.Context) {
-			taskbar = makeTaskbarLyricLayout(c, content, position, true, 42)
-		}, 280, 42)
-		tt.Frame()
+		var taskbarCache externalLyricLayoutCache
+		updateTaskbar := func() {
+			taskbar = taskbarCache.taskbarLayoutDefault(content, position, true, 42)
+		}
+		updateTaskbar()
 		firstTaskbar := taskbar
 		position = 5500 * time.Millisecond
-		tt.Frame()
+		updateTaskbar()
 		if taskbar.secondary != firstTaskbar.secondary || taskbar.secondaryOutline != firstTaskbar.secondaryOutline ||
 			taskbar.secondaryWordColors[0] == firstTaskbar.secondaryWordColors[0] || taskbar.secondaryProgressX <= firstTaskbar.secondaryProgressX {
 			t.Fatal("row 2 taskbar playback either reshaped secondary geometry or kept stale word progress")
@@ -264,18 +271,19 @@ func TestTimedLyricWordPartition(t *testing.T) {
 	}}
 	var desktop desktopLyricLayouts
 	var taskbar taskbarLyricLayout
-	tt := ui.NewTester(func(c *ui.Context) {
-		desktop = desktopLyricsLayouts(c, content, 500*time.Millisecond, 32, 300, radixPaper)
-		taskbar = makeTaskbarLyricLayout(c, content, 500*time.Millisecond, true, 28)
-	}, 320, 160)
-	tt.Frame()
+	var cache externalLyricLayoutCache
+	update := func() {
+		desktop = cache.desktopLayoutsDefault(content, 500*time.Millisecond, 32, 300, radixPaper)
+		taskbar = cache.taskbarLayoutDefault(content, 500*time.Millisecond, true, 28)
+	}
+	update()
 	firstDesktop, firstTaskbar := desktop, taskbar
 	content.line.Words = []lyrics.Word{
 		{Text: "off", Start: 0, End: time.Second},
 		{Text: "ice", Start: time.Second, End: 2 * time.Second},
 	}
-	tt.Frame()
-	if desktop.text == firstDesktop.text || taskbar.text == firstTaskbar.text {
+	update()
+	if desktop.words == firstDesktop.words || taskbar.words == firstTaskbar.words {
 		t.Fatal("new word partition reused the previous color boundaries")
 	}
 	firstDesktop, firstTaskbar = desktop, taskbar
@@ -284,14 +292,14 @@ func TestTimedLyricWordPartition(t *testing.T) {
 		{Text: "off", Start: time.Second, End: 2 * time.Second},
 		{Text: "ice", Start: 2 * time.Second, End: 3 * time.Second},
 	}
-	tt.Frame()
-	if desktop.text != firstDesktop.text || taskbar.text != firstTaskbar.text ||
+	update()
+	if desktop.words != firstDesktop.words || taskbar.words != firstTaskbar.words ||
 		desktop.wordColors[0] == firstDesktop.wordColors[0] || taskbar.progressX == firstTaskbar.progressX {
 		t.Fatal("new chorus timings either reshaped text or retained old progress")
 	}
 }
 
-// Taskbar scrolling must use normalized UTF-16 boundaries, including astral and combining characters.
+// Taskbar scrolling must use normalized rune boundaries, including astral and combining characters.
 func TestTaskbarLyricRetainedWordCarets(t *testing.T) {
 	words := []lyrics.Word{
 		{Text: "风😀\r\n", Start: 0, End: time.Second},
@@ -300,14 +308,12 @@ func TestTaskbarLyricRetainedWordCarets(t *testing.T) {
 	content := desktopLyricContent{index: 0, text: "风😀\r\ne\u0301\t終", translation: "translation",
 		line: lyrics.Line{Timed: true, Words: words}}
 	for _, height := range []float32{28, 42} {
-		var layout taskbarLyricLayout
-		tt := ui.NewTester(func(c *ui.Context) {
-			layout = makeTaskbarLyricLayout(c, content, 1500*time.Millisecond, true, height)
-		}, 300, int(height))
-		tt.Frame()
-		left, right := layout.text.Caret(4).X, layout.text.Caret(8).X
+		var cache externalLyricLayoutCache
+		layout := cache.taskbarLayoutDefault(content, 1500*time.Millisecond, true, height)
+		left, _, _ := layout.text.Caret(3)
+		right, _, _ := layout.text.Caret(7)
 		if layout.progressX != left+(right-left)*0.5 {
-			t.Fatalf("height %v: word scrolling lost UTF-16/newline normalization: %v", height, layout.progressX)
+			t.Fatalf("height %v: word scrolling lost rune/newline normalization: %v", height, layout.progressX)
 		}
 	}
 }
@@ -326,7 +332,7 @@ func TestLyricTranslationPolicyPublication(t *testing.T) {
 
 // Retained text must change with its content and visual inputs, rather than reuse another song or size.
 func TestLyricLayoutCacheInputs(t *testing.T) {
-	key := lyricLayoutKey{text: "Stay with me", font: ui.Font{Size: 32, Weight: 700}, shape: ui.TextShape{Width: 300, Align: ui.Center}, color: radixPaper}
+	key := lyricLayoutKey{text: "Stay with me", font: lyricFont{Size: 32, Weight: 700}, shape: ui.TextShape{Width: 300, Align: style.Center}}
 	var cache lyricLayoutCache
 	initial := cache.get(key)
 	for _, change := range []struct {
@@ -337,8 +343,7 @@ func TestLyricLayoutCacheInputs(t *testing.T) {
 		{"font", func(k *lyricLayoutKey) { k.font.Family = "serif" }},
 		{"size", func(k *lyricLayoutKey) { k.font.Size = 40 }},
 		{"width", func(k *lyricLayoutKey) { k.shape.Width = 150 }},
-		{"alignment", func(k *lyricLayoutKey) { k.shape.Align = ui.Start }},
-		{"theme color", func(k *lyricLayoutKey) { k.color = radixGray(true, 12) }},
+		{"alignment", func(k *lyricLayoutKey) { k.shape.Align = style.Start }},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			changed := key
@@ -358,14 +363,8 @@ func TestLyricLayoutCacheInputs(t *testing.T) {
 func TestDesktopLyricLayoutsRefreshInputs(t *testing.T) {
 	content := desktopLyricContent{text: "Stay with me", translation: "留在我身边"}
 	size, width, color, family := float32(32), float32(300), radixPaper, "sans-serif"
-	var layout desktopLyricLayouts
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme := *c.Theme()
-		theme.Font = family
-		c.SetTheme(&theme)
-		layout = desktopLyricsLayouts(c, content, 0, size, width, color)
-	}, 320, 160)
-	tt.Frame()
+	var cache externalLyricLayoutCache
+	layout := cache.desktopLayouts(content, 0, size, width, color, 1, family)
 	for _, change := range []struct {
 		name    string
 		apply   func()
@@ -377,12 +376,14 @@ func TestDesktopLyricLayoutsRefreshInputs(t *testing.T) {
 		{"font size", func() { size = 40 }, func(a, b desktopLyricLayouts) bool { return a.outline != b.outline && a.preview != b.preview }},
 		{"width", func() { width = 150 }, func(a, b desktopLyricLayouts) bool { return a.outline != b.outline && a.preview != b.preview }},
 		{"font family", func() { family = "serif" }, func(a, b desktopLyricLayouts) bool { return a.outline != b.outline }},
-		{"color", func() { color = radixGray(true, 12) }, func(a, b desktopLyricLayouts) bool { return a.text != b.text && a.preview != b.preview }},
+		{"color", func() { color = radixGray(true, 12) }, func(a, b desktopLyricLayouts) bool {
+			return a.text == b.text && a.preview == b.preview && a.color != b.color && a.previewColor != b.previewColor
+		}},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			before := layout
 			change.apply()
-			tt.Frame()
+			layout = cache.desktopLayouts(content, 0, size, width, color, 1, family)
 			if !change.changed(before, layout) {
 				t.Fatal("desktop lyric retained a stale content or style layer")
 			}
@@ -394,26 +395,23 @@ func TestDesktopLyricLayoutsRefreshInputs(t *testing.T) {
 func TestTaskbarLyricLayoutsRefreshInputs(t *testing.T) {
 	content := desktopLyricContent{text: "Stay with me", translation: "留在我身边"}
 	height, dark := float32(42), true
-	var layout taskbarLyricLayout
-	tt := ui.NewTester(func(c *ui.Context) {
-		layout = makeTaskbarLyricLayout(c, content, time.Second, dark, height)
-	}, 280, 42)
-	tt.Frame()
+	var cache externalLyricLayoutCache
+	layout := cache.taskbarLayoutDefault(content, time.Second, dark, height)
 	before := layout
 	dark = false
-	tt.Frame()
-	if layout.text == before.text || layout.outline != before.outline {
-		t.Fatal("theme change either kept stale foreground or reshaped its unchanged outline")
+	layout = cache.taskbarLayoutDefault(content, time.Second, dark, height)
+	if layout.text != before.text || layout.outline != before.outline {
+		t.Fatal("theme change reshaped unchanged text or outline")
 	}
 	before = layout
 	height = 28
-	tt.Frame()
+	layout = cache.taskbarLayoutDefault(content, time.Second, dark, height)
 	if layout.outline == before.outline || layout.secondary == before.secondary || layout.height > height {
 		t.Fatal("compact taskbar kept text measured for the previous height")
 	}
 	before = layout
 	content.text, content.translation = "Through the night", "陪伴漫漫长夜"
-	tt.Frame()
+	layout = cache.taskbarLayoutDefault(content, time.Second, dark, height)
 	if layout.outline == before.outline || layout.secondary == before.secondary {
 		t.Fatal("track change retained an old taskbar sentence")
 	}
@@ -422,8 +420,8 @@ func TestTaskbarLyricLayoutsRefreshInputs(t *testing.T) {
 // Browsing many lyric lines must evict old layouts while retaining the recently painted sentence.
 func TestLyricLayoutCacheBounded(t *testing.T) {
 	var cache lyricLayoutCache
-	key := lyricLayoutKey{text: "first", font: ui.Font{Size: 16}}
-	first := cache.get(key)
+	key := lyricLayoutKey{text: "first", font: lyricFont{Size: 16}}
+	cache.get(key)
 	hotKey := key
 	hotKey.text = "current"
 	hot := cache.get(hotKey)
@@ -435,7 +433,13 @@ func TestLyricLayoutCacheBounded(t *testing.T) {
 			t.Fatal("recently used lyric was evicted")
 		}
 	}
-	if cache.count != lyricLayoutCacheLimit || cache.get(key) == first {
-		t.Fatal("old lyric layouts were retained without a bound")
+	if cache.count != lyricLayoutCacheLimit {
+		t.Fatalf("lyric cache stopped at %d entries, want %d", cache.count, lyricLayoutCacheLimit)
+	}
+	// MyGo also caches shapes and may return the same pointer on a cache miss.
+	for _, entry := range cache.entries {
+		if entry.key == key {
+			t.Fatal("the oldest lyric was not evicted from the view cache")
+		}
 	}
 }

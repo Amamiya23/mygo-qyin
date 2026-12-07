@@ -136,9 +136,9 @@ func TestDailyRecordCurrentCover(t *testing.T) {
 	for _, px := range []int{240, 400} {
 		a.art.add(qqmusic.Sized(tracks[0].Album.PicURL, px), &artwork{})
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.dailyStack(c, tracks[:1], false, 1)
-	}, stackWidth, sleeveSize)
+	tt := ui.NewTester(func() {
+		a.dailyStack(tracks[:1], func() bool { return false }, ui.NewAnimated(1, ui.Animation{}))
+	}, float32(stackWidth), float32(sleeveSize))
 	for _, tc := range []struct {
 		name string
 		at   int
@@ -154,6 +154,7 @@ func TestDailyRecordCurrentCover(t *testing.T) {
 				a.pl.Cue(tracks[tc.at : tc.at+1])
 			}
 			now = now.Add(time.Second)
+			a.refreshView()
 			tt.Frame()
 			for i, tr := range tracks[:2] {
 				art := a.art.art[qqmusic.Sized(tr.Album.PicURL, 120)]

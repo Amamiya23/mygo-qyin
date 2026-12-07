@@ -214,12 +214,6 @@ type WindowStateBackend interface {
 	RestoreWindowState(opts *WindowOptions, pixels Rect) bool
 }
 
-// PanelScreenBackend prepares a panel's screen coordinate system before
-// restoring its saved bounds. Other windows do not load panel-only protocols.
-type PanelScreenBackend interface {
-	PreparePanelScreen()
-}
-
 // StyleBackend styles the widgets the toolkit draws for the app with the
 // app's own style sheet (Linux: GTK's CSS, Theme.SetGTKCSS). SetStyleSheet
 // replaces the sheet set before, or removes it for "", and keeps that one
@@ -500,6 +494,7 @@ type WindowOptions struct {
 	// HideWindowButtons hides the window controls of a hidden title bar,
 	// which the page draws itself: TitleBar is then zero.
 	HideWindowButtons    bool
+	HideTabsWhenPushed   bool
 	TrafficLightPosition *Point
 	Vibrancy             string
 	// VibrancyTint tints the material, where the platform's material takes

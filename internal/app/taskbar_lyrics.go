@@ -17,18 +17,20 @@ type taskbarLyrics struct {
 	coverWin          *mygo.Window
 	controls          *mygo.Window
 	controlsOpen      bool
-	controlsInfo      ui.Handle
 	coverReady        bool
 	scrub             scrubState
 	stop              func()
 	placement         taskbarLyricsPlacement
 	parent            uintptr
 	revision          uint64
+	viewRevision      externalLyricsRevision
 	ready             bool
 	visible           bool
 	dark              bool
 	lastError         string
 }
+
+func (d *taskbarLyrics) refreshView() { d.viewRevision.refresh() }
 
 func supportsTaskbarLyrics() bool { return runtime.GOOS == "windows" }
 
@@ -144,7 +146,7 @@ func (d *taskbarLyrics) present() {
 	}
 	d.lastError = ""
 	d.visible = true
-	d.win.Invalidate()
+	d.refreshView()
 	if !d.win.IsVisible() {
 		d.win.ShowInactive()
 	}
@@ -161,6 +163,7 @@ func (d *taskbarLyrics) reportError(err error) {
 func (d *taskbarLyrics) hide() {
 	d.visible = false
 	d.closeControls()
+	d.refreshView()
 	if d.coverWin != nil && !d.coverWin.IsDestroyed() {
 		d.coverWin.Hide()
 	}

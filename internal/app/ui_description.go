@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,98 +13,117 @@ const (
 	readingHoverGrace = 180 * time.Millisecond
 )
 
-type descriptionHover struct {
-	text          string
-	font          ui.Font
-	width         float32
-	overflow      bool
-	open          bool
-	dismissed     bool
-	entered, left time.Time
-	popupWidth    float32
-	popupHeight   float32
-}
-
 // collectionDescription keeps the header compact while a hover card makes the full prose readable.
-func (a *app) collectionDescription(c *ui.Context, description string) {
-	description = strings.TrimSpace(strings.ReplaceAll(description, "\r\n", "\n"))
+func (a *app) collectionDescription(description string) {
+	c := ui.Current()
+	description = normalizeReleaseNotice(description)
 	if description == "" {
 		return
 	}
 	p := a.pal
 	preview := strings.ReplaceAll(description, "\n", " ")
-	anchor := ui.Text(c.Key("description"), preview).
-		FontSize(12.5).TextColor(p.muted).MaxLines(2).LineHeight(1.45).Margin(2, 0, 0, 0).Label("简介").Description(description)
-	s := ui.Local(anchor, "hover", func() descriptionHover { return descriptionHover{} })
-	hovered := anchor.Hovered()
-	width := anchor.LayoutBounds().W
-	if width <= 0 {
-		c.Invalidate()
-		return
-	}
-	font := ui.Font{Family: c.Theme().Font, Size: 12.5, LineHeight: 1.45, Lang: c.Locale()}
-	if s.text != description || s.width != width || s.font != font {
-		_, height := ui.ShapeText(preview, font, width).Size()
-		*s = descriptionHover{text: description, font: font, width: width, overflow: height > 2*font.Size*font.LineHeight+0.5}
-	}
-	if !s.overflow {
-		return
-	}
-	anchor.Focusable()
-	focused := anchor.FocusVisible()
-	now := c.Now()
-	if hovered || focused {
-		if s.entered.IsZero() {
-			s.entered = now
+	const previewSize, previewLeading = 12.5, 1.45
+	anchor := ui.Text(preview).Key("description").
+		Style(style.FontSize(previewSize), style.TextColor(p.muted), style.MaxLines(2), style.LineHeight(previewLeading), style.Margin(2, 0, 0, 0)).
+		Label("简介").Description(description).Focusable().DimDisabled(false)
+	size := anchor.Size()
+	overflow := ui.NewMemo(func() bool {
+		width := size.Get().Width
+		if width <= 0 {
+			return false
 		}
-		if !s.dismissed {
-			if wait := readingHoverDelay - now.Sub(s.entered); wait > 0 && !focused {
-				c.After(wait)
-			} else {
-				s.open = true
-			}
-		}
-	} else {
-		s.entered = time.Time{}
-	}
-	wasOpen := s.open
-	panel := ui.PopoverBase(c.Key("description-card"), anchor, &s.open, func(panel ui.Element) {
-		w, h := c.Size()
-		cardWidth := min(float32(480), w-32)
-		const scrollbarGutter = 12
-		if s.popupWidth != cardWidth {
-			s.popupWidth = cardWidth
-			_, s.popupHeight = ui.ShapeText(description, ui.Font{Family: font.Family, Size: 13, LineHeight: 1.6, Lang: font.Lang}, cardWidth-32).Size()
-		}
-		a.styleReadingPopover(panel, cardWidth).Label("完整简介")
-		ui.Scroll(c.Key("description-scroll")).Height(min(s.popupHeight, min(float32(320), h*0.45)-32)).Padding(0, scrollbarGutter, 0, 0).Focusable().Label("简介内容").Children(func() {
-			ui.Text(c, description).FontSize(13).TextColor(p.text).LineHeight(1.6).Selectable()
+		font := style.Of(style.Font(c.Theme().Font), style.FontSize(previewSize), style.LineHeight(previewLeading))
+		return ui.ShapeText(preview, font, width).Height > 2*previewSize*previewLeading+0.5
+	})
+	anchor.Disabled(func() bool { return !overflow.Get() })
+	readingPopover(anchor, overflow.Get, readingHoverDelay, true, func(panel ui.Element) {
+		const textSize, leading, gutter = 13, 1.6, 12
+		width := func() float32 { return min(float32(480), max(64, c.Size().Get().Width-32)) }
+		a.styleReadingPopover(panel, width).Label("完整简介")
+		ui.ScrollView().Key("description-scroll").Style(style.Height(func() style.Length {
+			font := style.Of(style.Font(c.Theme().Font), style.FontSize(textSize), style.LineHeight(leading))
+			height := ui.ShapeText(description, font, width()-32).Height
+			return style.Px(min(height, max(textSize*leading, min(float32(320), c.Size().Get().Height*0.45)-32)))
+		}), style.Padding(0, gutter, 0, 0)).Focusable().Label("简介内容").Children(func() {
+			ui.Text(description).Style(style.FontSize(textSize), style.TextColor(p.text), style.LineHeight(leading)).Selectable()
 		})
 	})
-	if wasOpen && !s.open {
-		s.dismissed = true
-	}
-	panelHovered, panelFocused := panel.Hovered(), panel.FocusWithin()
-	if hovered || focused || panelHovered || panelFocused {
-		s.left = time.Time{}
-		return
-	}
-	s.dismissed = false
-	if s.open {
-		if s.left.IsZero() {
-			s.left = now
-		}
-		if wait := readingHoverGrace - now.Sub(s.left); wait > 0 {
-			c.After(wait)
-		} else {
-			s.open = false
-			c.Invalidate()
-		}
-	}
 }
 
-func (a *app) styleReadingPopover(panel ui.Element, width float32) ui.Element {
+// readingPopover opens after a deliberate hover and lets the pointer cross
+// the gap without closing the panel. The timer belongs to the anchor.
+func readingPopover(anchor ui.Element, eligible func() bool, delay time.Duration, focusOpens bool, content func(ui.Element)) *ui.Signal[bool] {
+	c := ui.Current()
+	open := ui.NewSignal(false)
+	var allowed, anchorHover, anchorFocus, panelHover, panelFocus, dismissed bool
+	var openTimer, closeTimer func()
+	cancel := func(timer *func()) {
+		if *timer != nil {
+			(*timer)()
+			*timer = nil
+		}
+	}
+	update := func() {
+		if !anchorHover && !anchorFocus {
+			dismissed = false
+		}
+		if !allowed {
+			cancel(&openTimer)
+			cancel(&closeTimer)
+			open.Set(false)
+			return
+		}
+		switch {
+		case !dismissed && !open.Peek() && focusOpens && anchorFocus:
+			cancel(&openTimer)
+			open.Set(true)
+		case !dismissed && !open.Peek() && anchorHover:
+			if openTimer == nil {
+				openTimer = c.After(delay, func() {
+					openTimer = nil
+					open.Set(true)
+				})
+			}
+		default:
+			cancel(&openTimer)
+		}
+		if open.Peek() && !anchorHover && !anchorFocus && !panelHover && !panelFocus {
+			if closeTimer == nil {
+				closeTimer = c.After(readingHoverGrace, func() {
+					closeTimer = nil
+					open.Set(false)
+				})
+			}
+		} else {
+			cancel(&closeTimer)
+		}
+	}
+	if eligible == nil {
+		allowed = true
+	} else {
+		ui.Watch(eligible, func(value, _ bool) { allowed = value; update() })
+	}
+	anchor.OnHover(func(in bool) { anchorHover = in; update() })
+	ui.Watch(anchor.FocusVisible, func(value, _ bool) { anchorFocus = value; update() })
+	ui.Watch(open.Get, func(value, prev bool) {
+		if !value && prev {
+			dismissed = anchorHover || anchorFocus
+			panelHover, panelFocus = false, false
+		}
+		update()
+	})
+	ui.PopoverBase(anchor, open, func(panel ui.Element) {
+		panel.OnHover(func(in bool) { panelHover = in; update() })
+		ui.Watch(panel.FocusWithin, func(value, _ bool) { panelFocus = value; update() })
+		content(panel)
+	}, ui.Placement{Offset: 8})
+	ui.OnCleanup(func() { cancel(&openTimer); cancel(&closeTimer) })
+	return open
+}
+
+func (a *app) styleReadingPopover(panel ui.Element, width func() float32) ui.Element {
 	p := a.pal
-	return panel.Width(width).Padding(16, 4, 16, 16).Radius(12).Margin(8, 0, 0, 0).
-		Background(radixSage(p.dark, 2)).Border(1, p.hairline).Shadow(0, 8, 28, -6, p.cardShade)
+	return panel.Style(style.Width(func() style.Length { return style.Px(width()) }),
+		style.Padding(16, 4, 16, 16), style.Radius(12), style.Background(radixSage(p.dark, 2)),
+		style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{Y: 8, Blur: 28, Spread: -6, Color: p.cardShade}))
 }

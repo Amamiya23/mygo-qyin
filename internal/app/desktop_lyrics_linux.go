@@ -6,7 +6,7 @@ import (
 )
 
 func styleDesktopLyricsWindow(w *mygo.Window) {
-	lib, err := purego.Dlopen("libgtk-layer-shell.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	lib, err := purego.Dlopen("libgtk4-layer-shell.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if err != nil {
 		return
 	}

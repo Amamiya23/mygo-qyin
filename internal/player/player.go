@@ -630,6 +630,7 @@ const seekGap = 30 * time.Millisecond
 func (p *Player) Seek(t time.Duration) {
 	if p.out == nil {
 		p.pending = t
+		p.sync()
 		return
 	}
 	out := p.out

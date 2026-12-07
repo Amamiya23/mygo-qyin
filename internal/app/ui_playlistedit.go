@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/player"
@@ -313,9 +314,9 @@ func (a *app) playlistItems(m *ui.Menu, tr *qqmusic.Track, pid int64) {
 	}
 	m.Separator()
 	m.Submenu("添加到歌单", func(m *ui.Menu) {
-		if m.Item("新建歌单…").Chosen() {
+		m.Item("新建歌单…").OnClick(a.action(func() {
 			a.newPlaylist(tr)
-		}
+		}))
 		var to []*qqmusic.Playlist
 		for i := range a.mine {
 			if pl := &a.mine[i]; pl.SpecialType != 5 && pl.ID != pid {
@@ -326,77 +327,75 @@ func (a *app) playlistItems(m *ui.Menu, tr *qqmusic.Track, pid int64) {
 			m.Separator()
 		}
 		for _, pl := range to {
-			if m.Item(pl.Name).Chosen() {
+			m.Item(pl.Name).OnClick(a.action(func() {
 				a.addTo(pl.ID, tr)
-			}
+			}))
 		}
 	})
-	if a.editable(pid) != nil && m.Item("从歌单中移除").Chosen() {
-		a.removeFrom(pid, tr)
+	if a.editable(pid) != nil {
+		m.Item("从歌单中移除").OnClick(a.action(func() {
+			a.removeFrom(pid, tr)
+		}))
 	}
 }
 
 // playlistNameDialog asks for the name of a playlist to make, or a new
 // name for one.
-func (a *app) playlistNameDialog(c *ui.Context) {
-	p := a.pal
+func (a *app) playlistNameDialog() {
 	d := &a.naming
-	ui.DialogBase(c.Key("playlist-name"), &d.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(radixInk.Alpha(0.35))
-		panel.Width(360).Padding(24).Radius(18).Gap(16).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, radixInk.Alpha(0.4)).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
+	open := a.viewToggle(&d.open)
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		p := a.pal
+		backdrop.Style(s.Background(radixInk.Alpha(0.35)))
+		stylePlaylistDialog(panel.Key("playlist-name"), p, 16)
 		title, action := "新建歌单", "创建"
 		if d.rename != 0 {
 			title, action = "重命名歌单", "保存"
 		}
-		if d.busy {
-			action = "正在创建…"
-		}
-		ui.Text(c, title).FontSize(17).FontWeight(700)
-		in := ui.TextInput(c.Key("name"), &d.name).Placeholder("歌单名称").Label("歌单名称").FontSize(14).AutoFocus()
-		if in.Submitted() {
-			a.submitName()
-		}
-		ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
-			if pillButton(c.Key("cancel"), nil, "取消", p.hover.Over(p.bg), p.text).Clicked() {
-				d.open = false
-			}
-			ok := pillButton(c.Key("ok"), nil, action, p.accent, p.onAccent)
-			if strings.TrimSpace(d.name) == "" {
-				ok.Disabled(true).Opacity(0.5)
-			}
-			if ok.Clicked() {
-				a.submitName()
-			}
+		ui.Text(title).Style(s.FontSize(17), s.FontWeight(700))
+		draft := ui.NewSignal(d.name)
+		ui.TextInput(draft).Placeholder("歌单名称").OnChange(func() { d.name = draft.Peek() }).
+			OnSubmit(a.action(a.submitName)).Key("name").Label("歌单名称").Style(s.FontSize(14)).AutoFocus()
+		ui.Row().Style(s.Gap(10), s.Justify(s.End)).Children(func() {
+			pillButton(nil, "取消", p.hover.Over(p.bg), p.text).OnClick(func() { open.Set(false) })
+			ui.DynamicOn(func() bool { a.viewRevision(); return d.busy }, func(busy bool) {
+				label := action
+				if busy {
+					label = "正在创建…"
+				}
+				pillButton(nil, label, p.accent, p.onAccent).Style(s.Disabled(s.Opacity(0.5))).
+					Disabled(func() bool { return busy || strings.TrimSpace(draft.Get()) == "" }).OnClick(a.action(a.submitName))
+			})
 		})
 	})
 }
 
 // deletePlaylistDialog confirms deleting an owned playlist or unfavoriting a saved one.
-func (a *app) deletePlaylistDialog(c *ui.Context) {
-	p := a.pal
+func (a *app) deletePlaylistDialog() {
 	d := &a.deleting
-	ui.DialogBase(c.Key("playlist-delete"), &d.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(radixInk.Alpha(0.35))
-		panel.Width(360).Padding(24).Radius(18).Gap(8).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, radixInk.Alpha(0.4)).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
+	open := a.viewToggle(&d.open)
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		p := a.pal
+		backdrop.Style(s.Background(radixInk.Alpha(0.35)))
+		stylePlaylistDialog(panel.Key("playlist-delete"), p, 8)
 		title, action := "删除歌单", "删除"
 		message := "确定删除歌单“" + d.name + "”吗？删除后无法恢复。"
 		if d.saved {
 			title, action = "取消收藏歌单", "取消收藏"
 			message = "确定取消收藏歌单“" + d.name + "”吗？"
 		}
-		ui.Text(c, title).FontSize(17).FontWeight(700)
-		ui.Text(c, message).FontSize(13).TextColor(p.muted).LineHeight(1.45)
-		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0, 0).Children(func() {
-			if pillButton(c.Key("cancel"), nil, "取消", p.hover.Over(p.bg), p.text).Clicked() {
-				d.open = false
-			}
-			if pillButton(c.Key("ok"), nil, action, p.accent, p.onAccent).Clicked() {
-				a.deleteChosen()
-			}
+		ui.Text(title).Style(s.FontSize(17), s.FontWeight(700))
+		ui.Text(message).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
+		ui.Row().Style(s.Gap(10), s.Justify(s.End), s.Margin(8, 0, 0, 0)).Children(func() {
+			pillButton(nil, "取消", p.hover.Over(p.bg), p.text).OnClick(func() { open.Set(false) })
+			pillButton(nil, action, p.accent, p.onAccent).OnClick(a.action(a.deleteChosen))
 		})
 	})
+}
+
+func stylePlaylistDialog(panel ui.Element, p palette, gap float32) {
+	panel.Style(s.Width(360), s.Padding(24), s.Radius(18), s.Gap(gap), s.Background(p.bg),
+		s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: radixInk.Alpha(0.4)}),
+		s.Enter(s.Scale(0.94)), s.Exit(s.Scale(0.96)),
+		ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true, Opacity: true}))
 }

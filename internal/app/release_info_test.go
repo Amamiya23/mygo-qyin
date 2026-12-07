@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,17 +24,23 @@ func TestAlbumReleaseInfoHover(t *testing.T) {
 	album := a.albums[8].album
 	album.Songs = album.Songs[:1]
 	tt := ui.NewTester(a.view, 900, 650)
+	setNotice := func(notice string) {
+		updated := *album
+		updated.Company = notice
+		a.albums[8].album = &updated
+		a.refreshView()
+		tt.Frame()
+	}
 	tt.Frame()
 	if _, ok := tt.Find("发行信息"); ok {
 		t.Fatal("button visible without release information")
 	}
-	album.Company = notice
-	tt.Frame()
+	setNotice(notice)
 	button := descriptionBox(t, tt, "发行信息")
 	song := descriptionBox(t, tt, "春日影")
 	open := func() bool { _, shown := tt.Find("发行信息详情"); return shown }
 	x, y := button.X+button.W/2, button.Y+button.H/2
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Advance(300 * time.Millisecond)
 	if open() {
 		t.Fatal("brief hover opened the panel")
@@ -46,19 +53,19 @@ func TestAlbumReleaseInfoHover(t *testing.T) {
 	if got := descriptionBox(t, tt, "春日影"); got != song {
 		t.Fatalf("opening the panel moved the track from %+v to %+v", song, got)
 	}
-	tt.Move(x, button.Y+button.H+4)
+	tt.MoveTo(ui.Point{X: x, Y: button.Y + button.H + 4})
 	tt.Advance(60 * time.Millisecond)
-	tt.Move(card.X+20, card.Y+20)
+	tt.MoveTo(ui.Point{X: card.X + 20, Y: card.Y + 20})
 	tt.Advance(time.Second)
 	if !open() {
 		t.Fatal("panel closed while the pointer moved into it")
 	}
-	tt.Move(20, 500)
+	tt.MoveTo(ui.Point{X: 20, Y: 500})
 	tt.Advance(300 * time.Millisecond)
 	if open() {
 		t.Fatal("hover preview stayed open after pointer left")
 	}
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Advance(time.Second)
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(time.Second)
@@ -69,13 +76,12 @@ func TestAlbumReleaseInfoHover(t *testing.T) {
 		t.Fatal(err)
 	}
 	card = descriptionBox(t, tt, "发行信息详情")
-	tt.ClickAt(card.X+20, card.Y+24)
+	tt.ClickAt(ui.Point{X: card.X + 20, Y: card.Y + 24})
 	if !open() {
 		t.Fatal("click inside the panel dismissed it")
 	}
 	// Short single-line release info renders directly inline and dismisses any prior popover.
-	album.Company = "独立发行"
-	tt.Frame()
+	setNotice("独立发行")
 	if open() {
 		t.Fatal("changing album release info left the previous popover open")
 	}
@@ -85,12 +91,12 @@ func TestAlbumReleaseInfoHover(t *testing.T) {
 	if !tt.HasText("独立发行") {
 		t.Fatal("short single-line release notice did not render inline")
 	}
-	if tt.FramePending() {
+	tt.Advance(time.Second)
+	if tt.FrameRequested() {
 		t.Fatal("inline release notice kept requesting idle frames")
 	}
 	// Short multi-line notices still use a compact popover on demand.
-	album.Company = "独立发行\n版权所有"
-	tt.Frame()
+	setNotice("独立发行\n版权所有")
 	if err := tt.Click("发行信息"); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +104,7 @@ func TestAlbumReleaseInfoHover(t *testing.T) {
 	if shortCard.W >= 200 {
 		t.Fatalf("short release notice stretched popover to %.1fpx", shortCard.W)
 	}
-	tt.Move(20, 500)
+	tt.MoveTo(ui.Point{X: 20, Y: 500})
 	tt.Advance(time.Second)
 	if open() {
 		t.Fatal("mouse clicks kept the panel open after the pointer left")
@@ -107,7 +113,7 @@ func TestAlbumReleaseInfoHover(t *testing.T) {
 		t.Fatal(err)
 	}
 	descriptionBox(t, tt, "发行信息详情")
-	tt.ClickAt(650, 520)
+	tt.ClickAt(ui.Point{X: 650, Y: 520})
 	if open() {
 		t.Fatal("outside click did not dismiss the panel")
 	}
@@ -134,7 +140,7 @@ func TestAlbumReleaseInfoAdaptive(t *testing.T) {
 		t.Fatal("fitting release notice showed a redundant info icon on a wide window")
 	}
 	wide.Advance(time.Second)
-	if wide.FramePending() {
+	if wide.FrameRequested() {
 		t.Fatal("wide album page kept requesting idle frames")
 	}
 
@@ -150,7 +156,7 @@ func TestAlbumReleaseInfoAdaptive(t *testing.T) {
 		t.Fatal("clicking the narrow-window info icon did not reveal the release notice")
 	}
 	narrow.Advance(time.Second)
-	if narrow.FramePending() {
+	if narrow.FrameRequested() {
 		t.Fatal("narrow album page kept requesting idle frames")
 	}
 }
@@ -161,11 +167,12 @@ func TestReleaseInfoKeyboard(t *testing.T) {
 		t.Skip("desktop release information")
 	}
 	a := newTestApp()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		ui.Row(c).Padding(24).Children(func() {
-			a.releaseInfoButton(c, "独立发行")
-			ui.Button(c.Key("next"), "下一项")
+		ui.Row().Style(s.Padding(24)).Children(func() {
+			a.releaseInfoButton("独立发行")
+			ui.Button("下一项").Key("next")
 		})
 	}, 640, 480)
 	tt.Frame()

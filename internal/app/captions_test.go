@@ -177,6 +177,7 @@ func TestCaptionsOnTheirWay(t *testing.T) {
 	} {
 		a.captions = c.state
 		a.captions.model = modelState{checked: true, installed: true}
+		a.refreshView()
 		tt.Frame()
 		tt.Frame()
 		if !tt.HasText("正在识别…") || tt.HasText("上一期") || tt.HasText("这期节目没有识别到语音") || tt.HasText("字幕生成失败") {
@@ -185,6 +186,7 @@ func TestCaptionsOnTheirWay(t *testing.T) {
 	}
 	// Written down whole, with nothing said, there is no speech.
 	a.captions = captionState{program: 42, tr: &transcript{Spans: []span{{0, 600 * sec}}}, model: modelState{checked: true, installed: true}}
+	a.refreshView()
 	tt.Frame()
 	if !tt.HasText("这期节目没有识别到语音") {
 		t.Errorf("written down whole: %q", tt.Texts())

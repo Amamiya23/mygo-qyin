@@ -25,6 +25,7 @@ func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetDark(false)
 	a.nowPlaying = true
+	a.refreshView()
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -32,7 +33,7 @@ func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 		t.Fatal("now playing did not open")
 	}
 	// Mid-way out, it still covers the page and the sidebar alike.
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	tt.Advance(250 * time.Millisecond)
 	if err := tt.Click("收起播放页"); err != nil {
 		t.Fatal(err)
@@ -41,8 +42,7 @@ func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 		t.Fatal("the collapse control did not dismiss Now Playing")
 	}
 	tt.Frame()
-	tt.Advance(60 * time.Millisecond)
-	tt.Frame()
+	tt.Advance(12 * time.Millisecond)
 	img := tt.Image()
 	sx, sy := img.Bounds().Dx(), img.Bounds().Dy()
 	dark := func(x, y float32) bool {
@@ -83,6 +83,48 @@ func TestQueueStaysAsATrackIsPlayed(t *testing.T) {
 		if !tt.HasText(s) {
 			t.Errorf("missing %q in %q", s, tt.Texts())
 		}
+	}
+}
+
+// Reaching the bottom asks for the next page, and the results join the comments already loaded.
+func TestNowPlayingCommentPagination(t *testing.T) {
+	a := newTestApp()
+	tr := qqmusic.Track{ID: 7}
+	posted := make(chan func(), 2)
+	a.postFn = func(fn func()) { posted <- fn }
+	old := threadComments
+	t.Cleanup(func() { threadComments = old })
+	threadComments = func(_ string, offset, _ int) (*qqmusic.Comments, error) {
+		if offset != 0 {
+			return &qqmusic.Comments{Latest: []qqmusic.Comment{{ID: 31, Content: "下一页的评论"}}, Total: 31}, nil
+		}
+		first := make([]qqmusic.Comment, 30)
+		for i := range first {
+			first[i] = qqmusic.Comment{ID: int64(i + 1), Content: fmt.Sprintf("第 %d 条评论", i+1)}
+		}
+		return &qqmusic.Comments{Latest: first, Total: 31, More: true}, nil
+	}
+	apply := func() {
+		t.Helper()
+		select {
+		case done := <-posted:
+			done()
+		case <-time.After(2 * time.Second):
+			t.Fatal("评论分页请求未完成")
+		}
+	}
+	tt := ui.NewTester(func() { a.commentsPane(&tr) }, 640, 420)
+	apply()
+	tt.Frame()
+	if a.comments.loading || len(a.comments.latest) != 30 || !tt.HasText("第 1 条评论") {
+		t.Fatal("the first page did not appear before scrolling")
+	}
+	tt.Scroll(ui.Point{X: 300, Y: 200}, 0, 10000)
+	tt.Frame()
+	apply()
+	tt.Frame()
+	if len(a.comments.latest) != 31 || a.comments.more || !tt.HasText("下一页的评论") {
+		t.Fatal("the next page did not append to the current comments")
 	}
 }
 
@@ -286,10 +328,10 @@ func TestNowPlayingFrames(t *testing.T) {
 			for _, size := range []int{96, 120, 240, 600} {
 				a.art.art[qqmusic.Sized(tr.Album.PicURL, size)] = art
 			}
-			tt := ui.NewTester(a.view, scene.w, scene.h)
+			tt := ui.NewTester(a.view, float32(scene.w), float32(scene.h))
 			tt.SetDark(scene.dark)
 			tt.Frame()
-			tt.Move(float32(scene.w)/2, float32(scene.h)/2)
+			tt.MoveTo(ui.Point{X: float32(scene.w) / 2, Y: float32(scene.h) / 2})
 			tt.Advance(time.Second)
 			tt.Frame()
 			if scene.hover != "" {
@@ -297,9 +339,9 @@ func TestNowPlayingFrames(t *testing.T) {
 				if !ok {
 					t.Fatalf("no %s control", scene.hover)
 				}
-				tt.Move(b.X+b.W/2, b.Y+b.H/2)
+				tt.MoveTo(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 				if scene.pressed {
-					tt.Press(b.X+b.W/2, b.Y+b.H/2)
+					tt.Press(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}, 0)
 				}
 				tt.Advance(200 * time.Millisecond)
 				tt.Frame()
@@ -373,13 +415,12 @@ func pullTransition(t *testing.T, dy float32, steps int, rest time.Duration) (*a
 		t.Fatal("Now Playing did not show its cover")
 	}
 	x, y := float32(450), float32(300)
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= steps; i++ {
-		tt.Advance(16 * time.Millisecond)
-		tt.Move(x, y+dy*float32(i)/float32(steps))
+		tt.MoveTo(ui.Point{X: x, Y: y + dy*float32(i)/float32(steps)})
 	}
 	tt.Advance(rest)
-	tt.Release(x, y+dy)
+	tt.Release(ui.Point{X: x, Y: y + dy})
 	tt.Advance(time.Second)
 	return a, tt, cover
 }
@@ -518,7 +559,7 @@ func TestNowPlayingTransitionFrames(t *testing.T) {
 			a.pl.Cue([]qqmusic.Track{tr})
 			a.pl.SetLyrics(nil)
 			a.npPane = scene.pane
-			tt := ui.NewTester(a.view, scene.w, scene.h)
+			tt := ui.NewTester(a.view, float32(scene.w), float32(scene.h))
 			if err := tt.Click("打开正在播放"); err != nil {
 				t.Fatal(err)
 			}

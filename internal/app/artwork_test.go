@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/player"
@@ -340,7 +341,7 @@ func TestArtCoverNeedsNoDerivedImage(t *testing.T) {
 	if art.bmp == nil || len(art.data) == 0 {
 		t.Fatal("cover lost its bitmap or compressed restore source")
 	}
-	if art.tint != (ui.Color{}) || art.backdrop != nil || art.ready != artCover {
+	if art.tint != (style.Color{}) || art.backdrop != nil || art.ready != artCover {
 		t.Fatal("display-only cover generated unrequested derived resources")
 	}
 	if w, h := art.bmp.Size(); w != 16 || h != 16 {
@@ -394,7 +395,7 @@ func TestArtCacheSharesCoverAndBackdrop(t *testing.T) {
 				if art != base || art.bmp != bmp || c.get("cover", artCover) != art {
 					t.Fatal("deriving a backdrop replaced the shared cover or bitmap")
 				}
-				if art.backdrop == nil || art.tint == (ui.Color{}) {
+				if art.backdrop == nil || art.tint == (style.Color{}) {
 					t.Fatal("backdrop request did not produce colors and a blurred image")
 				}
 				w, h := art.backdrop.Size()
@@ -418,7 +419,7 @@ func TestArtCacheTintNeedsNoBackdrop(t *testing.T) {
 		c.get("cover", artTint)
 		finishArtWork(t, posted)
 		art := c.get("cover", artTint)
-		if art == nil || art.failed || art.tint == (ui.Color{}) || art.backdrop != nil {
+		if art == nil || art.failed || art.tint == (style.Color{}) || art.backdrop != nil {
 			t.Fatal("color-only request lost its tint or generated an unused backdrop")
 		}
 		if art.size != len(data) || c.size != len(data) {
@@ -569,9 +570,9 @@ func TestBackdropDriftFrames(t *testing.T) {
 		shots := []struct{ drift, bass float32 }{{0, 0}, {2, 0}, {4, 0}, {4, 0.9}}
 		row := image.NewRGBA(image.Rect(0, 0, w*len(shots), h))
 		for i, s := range shots {
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { drawFog(p, r, art.tint, s.drift, s.bass) })
-			}, w, h)
+			tt := ui.NewTester(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(p *ui.Painter, r ui.Rect) { drawFog(p, r, art.tint, s.drift, s.bass) })
+			}, float32(w), float32(h))
 			tt.Frame()
 			shot := tt.Image()
 			draw.Draw(row, image.Rect(i*w, 0, (i+1)*w, h), shot, shot.Bounds().Min, draw.Src)
@@ -590,28 +591,32 @@ func TestBackdropDriftFrames(t *testing.T) {
 // A cover that loads while its place shows fades in; one ready as its
 // place first shows is there at once.
 func TestArtFadesIn(t *testing.T) {
-	var bmp *ui.Bitmap
-	var in float32
-	tt := ui.NewTester(func(c *ui.Context) { in = artIn(ui.Box(c).Size(40, 40), bmp) }, 100, 100)
-	tt.Frame()
-	if in != 0 {
-		t.Fatalf("shown %v while loading", in)
+	a := newTestApp()
+	a.pal = paletteFor(&ui.Theme{})
+	const cover = "https://example.test/cover"
+	key := qqmusic.Sized(cover, 120)
+	a.art.busy[key] = &artRequest{}
+	view := func() {
+		ui.Box().Style(style.Width(100), style.Height(100)).Children(func() { a.coverFill(cover, 120, 0) })
 	}
-	bmp = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4)))
-	tt.Frame()
+	tt := ui.NewTester(view, 100, 100)
+	placeholder := tt.Image().RGBAAt(50, 50)
+	pixels := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	loaded := color.RGBA{R: 200, A: 255}
+	draw.Draw(pixels, pixels.Bounds(), image.NewUniform(loaded), image.Point{}, draw.Src)
+	delete(a.art.busy, key)
+	a.art.add(key, &artwork{bmp: ui.NewBitmap(pixels), ready: artCover})
+	a.refreshArt()
 	tt.Advance(artFade.Duration / 3)
-	if in <= 0 || in >= 1 {
-		t.Errorf("shown %v a third of the way", in)
+	if p := tt.Image().RGBAAt(50, 50); p == placeholder || p == loaded {
+		t.Errorf("cover did not blend with the placeholder during the fade: %v", p)
 	}
 	tt.Advance(artFade.Duration)
-	if in != 1 {
-		t.Errorf("shown %v once faded in", in)
+	if p := tt.Image().RGBAAt(50, 50); p != loaded {
+		t.Errorf("loaded cover did not finish fading in: %v", p)
 	}
-
-	in = 0
-	ready := ui.NewTester(func(c *ui.Context) { in = artIn(ui.Box(c).Size(40, 40), bmp) }, 100, 100)
-	ready.Frame()
-	if in != 1 {
-		t.Errorf("a cover ready at once shown %v", in)
+	ready := ui.NewTester(view, 100, 100)
+	if p := ready.Image().RGBAAt(50, 50); p != loaded {
+		t.Errorf("cached cover did not appear on the first frame: %v", p)
 	}
 }

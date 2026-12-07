@@ -6,10 +6,21 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 var cachedFontFamilies = sync.OnceValue(ui.FontFamilies)
+
+func settingSwitch(value *bool) ui.Element {
+	on := ui.NewSignal(*value)
+	return ui.Switch(on, "").OnChange(func() { *value = on.Peek() })
+}
+
+func settingSelect(value *string, options []string) ui.Element {
+	selected := ui.NewSignal(*value)
+	return ui.Select(selected, options).OnChange(func() { *value = selected.Peek() })
+}
 
 // openSettings uses a separate window on macOS and the main navigation elsewhere.
 func (a *app) openSettings() {
@@ -59,54 +70,67 @@ func (a *app) changed() {
 	a.redraw()
 }
 
-func (a *app) settingsView(c *ui.Context) {
-	t := *c.Theme()
-	p := paletteFor(&t)
-	t.Accent, t.AccentText = p.accent, p.onAccent
-	c.SetTheme(&t)
-	c.Root().Background(p.sidebar)
-	c.OnShortcut(ui.Cmd, ui.KeyW, func() { a.settingsWin.Close() })
-	ui.Scroll(c).Fill().Padding(24, 28, 32, 28).Gap(8).Children(func() {
-		a.settingsContent(c)
-	})
-	if a.update.settingsToast != "" {
-		c.Toast(a.update.settingsToast)
-		a.update.settingsToast = ""
+func (a *app) settingsView() {
+	c := ui.Current()
+	settingsTheme := func(t *ui.Theme) *ui.Theme {
+		p := paletteFor(t)
+		t.Accent, t.AccentText = p.accent, p.onAccent
+		return t
 	}
-	placeToastViewport(c, false, 0, t.Space(6))
+	c.SetThemes(settingsTheme(ui.LightTheme()), settingsTheme(ui.DarkTheme()))
+	c.Root().Style(mygostyle.Background(func() mygostyle.Color { return paletteFor(c.Theme()).sidebar }))
+	ui.Shortcut(ui.Cmd, ui.KeyW, func() {
+		if a.settingsWin != nil {
+			a.settingsWin.Close()
+		}
+	})
+	ui.ScrollView().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Padding(24, 28, 32, 28), mygostyle.Gap(8)).Children(func() {
+		ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) { a.settingsContent() })
+	})
+	ui.Watch(a.viewRevision, func(_, _ uint64) {
+		if a.update.settingsToast != "" {
+			c.Toast(a.update.settingsToast)
+			a.update.settingsToast = ""
+		}
+	})
+	placeToastViewport(func() bool { return false }, func() (float32, float32) { return 0, c.Theme().Space(6) })
 }
 
 // settingsPage shares the settings controls with the macOS window.
-func (a *app) settingsPage(c *ui.Context) {
-	top, bottom := a.insets(c)
-	ui.Scroll(c.Key("settings-page")).Bind(&a.settingsPane).TrackScroll(&a.pageState().scroll).
-		Fill().Background(a.pal.sidebar).Padding(top+pageGap, pagePad, bottom+48, pagePad).
-		ScrollbarInsets(top, 0, bottom, 0).Children(func() {
-		a.startMark(c)
-		defer a.endMark(c)
-		ui.Row(c).Justify(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).MaxWidth(760).Gap(8).Children(func() {
-				a.heading(c, "设置", "")
-				a.settingsContent(c)
+func (a *app) settingsPage() {
+	c := ui.Current()
+	top, bottom := a.insets()
+	scroll := a.pageState().scroll
+	a.setPageScroll(scroll)
+	ui.ScrollView().Key("settings-page").Ref(&a.settingsPane).TrackScroll(scroll).
+		Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(func() mygostyle.Color {
+			return paletteFor(c.Theme()).sidebar
+		}), mygostyle.Padding(top+pageGap, pagePad, bottom+48, pagePad)).
+		ScrollbarInsets(mygostyle.Pad(top, 0, bottom, 0)).Children(func() {
+		ui.Row().Style(mygostyle.Justify(mygostyle.Center)).Children(func() {
+			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.MaxWidth(760), mygostyle.Gap(8)).Children(func() {
+				a.heading("设置", "")
+				ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) { a.settingsContent() })
 			})
 		})
 	})
 }
 
-func (a *app) settingsContent(c *ui.Context) {
+func (a *app) settingsContent() {
+	c := ui.Current()
 	p := paletteFor(c.Theme())
 	s := &a.settings
 
 	group := func(title string, rows func()) {
-		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(p.muted).Margin(14, 4, 4, 4)
-		ui.Column(c).Radius(12).Background(p.bg).Border(1, p.hairline).Dividers(1, p.hairline).Children(rows)
+		ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(p.muted), mygostyle.Margin(14, 4, 4, 4))
+		ui.Column().Style(mygostyle.Radius(12), mygostyle.Background(p.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(p.hairline)).Dividers(mygostyle.Rule{Width: 1, Color: p.hairline}).Children(rows)
 	}
 	row := func(label, desc string, control func()) {
-		ui.Row(c).Padding(12, 16).Gap(16).AlignItems(ui.Center).MinHeight(48).Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, label).FontSize(13.5).FontWeight(500)
+		ui.Row().Style(mygostyle.Padding(12, 16), mygostyle.Gap(16), mygostyle.Align(mygostyle.Center), mygostyle.MinHeight(48)).Children(func() {
+			ui.Column().Style(mygostyle.Grow(1), mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(3)).Children(func() {
+				ui.Text(label).Style(mygostyle.FontSize(13.5), mygostyle.FontWeight(500))
 				if desc != "" {
-					ui.Text(c, desc).FontSize(12).TextColor(p.muted).LineHeight(1.4)
+					ui.Text(desc).Style(mygostyle.FontSize(12), mygostyle.TextColor(p.muted), mygostyle.LineHeight(1.4))
 				}
 			})
 			control()
@@ -122,10 +146,10 @@ func (a *app) settingsContent(c *ui.Context) {
 					i = k
 				}
 			}
-			if segmented(c.Key("appearance"), &i, "跟随系统", "浅色", "深色") {
+			segmented(&i, func() {
 				s.Appearance = modes[i]
 				a.changed()
-			}
+			}, "跟随系统", "浅色", "深色")
 		})
 		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 			row("侧边栏材质", "", func() {
@@ -141,14 +165,14 @@ func (a *app) settingsContent(c *ui.Context) {
 						i = k
 					}
 				}
-				if segmented(c.Key("sidebar-material"), &i, labels...) {
+				segmented(&i, func() {
 					s.SidebarMaterial = modes[i]
 					if a.win != nil {
 						a.win.SetVibrancy(s.sidebarVibrancy())
 					}
 					s.save()
 					a.redraw()
-				}
+				}, labels...)
 			})
 		}
 
@@ -165,10 +189,10 @@ func (a *app) settingsContent(c *ui.Context) {
 				case "linux":
 					keepRunning = "隐藏到托盘"
 				}
-				if segmented(c.Key("close-action"), &i, keepRunning, "退出应用") {
+				segmented(&i, func() {
 					s.QuitOnClose = i == 1
 					s.save()
-				}
+				}, keepRunning, "退出应用")
 			})
 			// Only on macOS: elsewhere the icon is always in the notification
 			// area.
@@ -182,7 +206,7 @@ func (a *app) settingsContent(c *ui.Context) {
 							chosen = ic.label
 						}
 					}
-					if ui.Select(c.Key("app-icon"), &chosen, labels).Label("应用图标").Width(150).Changed() {
+					settingSelect(&chosen, labels).Key("app-icon").Label("应用图标").Style(mygostyle.Width(150)).OnChange(func() {
 						for _, ic := range appIcons {
 							if ic.label == chosen {
 								s.AppIcon = ic.id
@@ -190,7 +214,7 @@ func (a *app) settingsContent(c *ui.Context) {
 						}
 						a.changed()
 						a.changeAppIcon()
-					}
+					})
 				})
 			}
 		}
@@ -200,19 +224,25 @@ func (a *app) settingsContent(c *ui.Context) {
 	if a.notch != nil {
 		group("刘海播放器", func() {
 			row("显示刘海播放器", "在屏幕顶部的刘海处显示迷你播放器，鼠标悬停即可展开", func() {
-				if ui.Switch(c.Key("notch"), &s.Notch).Label("显示刘海播放器").Changed() {
+				settingSwitch(&s.Notch).Key("notch").Label("显示刘海播放器").OnChange(func() {
 					a.changed()
-				}
+				})
 			})
 			row("播放时显示实时活动", "在刘海两侧显示封面与音频波形，可能遮挡刘海旁的菜单栏图标", func() {
-				if ui.Switch(c.Key("activity"), &s.NotchActivity).Label("播放时显示实时活动").Disabled(!s.Notch).Changed() {
+				settingSwitch(&s.NotchActivity).Key("activity").Label("播放时显示实时活动").Disabled(func() bool {
+					a.viewRevision()
+					return !s.Notch
+				}).OnChange(func() {
 					a.changed()
-				}
+				})
 			})
 			row("在无刘海的屏幕上常驻显示", "关闭时，将鼠标移至屏幕顶部中央即可唤出，不会遮挡菜单栏", func() {
-				if ui.Switch(c.Key("virtual"), &s.NotchVirtual).Label("在无刘海的屏幕上常驻显示").Disabled(!s.Notch).Changed() {
+				settingSwitch(&s.NotchVirtual).Key("virtual").Label("在无刘海的屏幕上常驻显示").Disabled(func() bool {
+					a.viewRevision()
+					return !s.Notch
+				}).OnChange(func() {
 					a.changed()
-				}
+				})
 			})
 		})
 	}
@@ -227,7 +257,7 @@ func (a *app) settingsContent(c *ui.Context) {
 					chosen = q.label
 				}
 			}
-			if ui.Select(c.Key("quality"), &chosen, labels).Label("选择音质").Width(150).Changed() {
+			settingSelect(&chosen, labels).Key("quality").Label("选择音质").Style(mygostyle.Width(150)).OnChange(func() {
 				for _, q := range qualityLevels {
 					if q.label == chosen {
 						s.Quality = q.level
@@ -235,7 +265,7 @@ func (a *app) settingsContent(c *ui.Context) {
 				}
 				s.save()
 				a.redraw()
-			}
+			})
 		})
 		row("音量平衡", "", func() {
 			labels := make([]string, len(volumeBalances))
@@ -246,7 +276,7 @@ func (a *app) settingsContent(c *ui.Context) {
 					chosen = balance.label
 				}
 			}
-			if ui.Select(c.Key("volume-balance"), &chosen, labels).Label("选择音量平衡").Width(150).Changed() {
+			settingSelect(&chosen, labels).Key("volume-balance").Label("选择音量平衡").Style(mygostyle.Width(150)).OnChange(func() {
 				for _, balance := range volumeBalances {
 					if balance.label == chosen {
 						s.setVolumeBalance(balance.id)
@@ -255,13 +285,13 @@ func (a *app) settingsContent(c *ui.Context) {
 				a.pl.RefreshGain()
 				s.save()
 				a.redraw()
-			}
+			})
 		})
 		row("播放操作淡入淡出", "", func() {
-			if ui.Switch(c.Key("playback-fade"), &s.PlaybackFade).Label("切换播放操作淡入淡出").Changed() {
+			settingSwitch(&s.PlaybackFade).Key("playback-fade").Label("切换播放操作淡入淡出").OnChange(func() {
 				s.save()
 				a.redraw()
-			}
+			})
 		})
 		row("进度条特效", "", func() {
 			chosen := progressEffects[0].label
@@ -272,7 +302,7 @@ func (a *app) settingsContent(c *ui.Context) {
 					chosen = effect.label
 				}
 			}
-			if ui.Select(c.Key("progress-effect"), &chosen, labels).Label("选择进度条特效").Width(150).Changed() {
+			settingSelect(&chosen, labels).Key("progress-effect").Label("选择进度条特效").Style(mygostyle.Width(150)).OnChange(func() {
 				for _, effect := range progressEffects {
 					if effect.label == chosen {
 						s.setProgressEffect(effect.id)
@@ -280,7 +310,7 @@ func (a *app) settingsContent(c *ui.Context) {
 				}
 				s.save()
 				a.redraw()
-			}
+			})
 		})
 	})
 
@@ -302,7 +332,7 @@ func (a *app) settingsContent(c *ui.Context) {
 				chosen = s.LyricsFont + "（不可用）"
 				labels = append(labels, chosen)
 			}
-			if ui.Select(c.Key("lyrics-font"), &chosen, labels).Label("选择歌词字体").Width(180).Changed() {
+			settingSelect(&chosen, labels).Key("lyrics-font").Label("选择歌词字体").Style(mygostyle.Width(180)).OnChange(func() {
 				if chosen == defaultFont {
 					s.LyricsFont = ""
 				} else {
@@ -310,13 +340,13 @@ func (a *app) settingsContent(c *ui.Context) {
 				}
 				s.save()
 				a.redraw()
-			}
+			})
 		})
 		row("间奏时显示热评", "前奏、间奏与尾奏时，歌词处换成这首歌的热门评论", func() {
-			if ui.Switch(c.Key("hot-comments"), &s.HotComments).Label("切换热评").Changed() {
+			settingSwitch(&s.HotComments).Key("hot-comments").Label("切换热评").OnChange(func() {
 				s.save()
 				a.redraw()
-			}
+			})
 		})
 		if supportsTaskbarLyrics() {
 			row("外部歌词", "", func() {
@@ -324,76 +354,88 @@ func (a *app) settingsContent(c *ui.Context) {
 				if s.lyricsMode() == lyricsTaskbar {
 					i = 1
 				}
-				if segmented(c.Key("lyrics-mode"), &i, "桌面歌词", "任务栏歌词") {
+				segmented(&i, func() {
 					mode := lyricsDesktop
 					if i == 1 {
 						mode = lyricsTaskbar
 					}
 					a.setLyricsMode(mode)
-				}
+				}, "桌面歌词", "任务栏歌词")
 			})
 		}
-		if supportsDesktopLyrics() && s.lyricsMode() == lyricsDesktop {
+		ui.Show(func() bool {
+			a.viewRevision()
+			return supportsDesktopLyrics() && s.lyricsMode() == lyricsDesktop
+		}, func() {
 			row("桌面歌词行数", "双行仅针对中文歌", func() {
 				i := 0
 				if s.DesktopLyricsDoubleLine {
 					i = 1
 				}
-				if segmented(c.Key("desktop-lyrics-lines"), &i, "单行", "双行") {
+				segmented(&i, func() {
 					s.DesktopLyricsDoubleLine = i == 1
 					s.save()
 					a.redraw()
-				}
+				}, "单行", "双行")
 			})
 			row("桌面歌词颜色", "", func() {
-				a.desktopLyricsColorControl(c)
+				a.desktopLyricsColorControl()
 			})
-		}
-		if supportsTaskbarLyrics() && s.lyricsMode() == lyricsTaskbar {
+		})
+		ui.Show(func() bool {
+			a.viewRevision()
+			return supportsTaskbarLyrics() && s.lyricsMode() == lyricsTaskbar
+		}, func() {
 			row("任务栏面板材质", "", func() {
 				i := 0
 				if s.TaskbarLyricsMaterial == taskbarMaterialWhite {
 					i = 1
 				}
-				if segmented(c.Key("taskbar-lyrics-material"), &i, "亚克力", "白色") {
+				segmented(&i, func() {
 					a.setTaskbarLyricsMaterial([]string{taskbarMaterialAcrylic, taskbarMaterialWhite}[i])
-				}
+				}, "亚克力", "白色")
 			})
 			row("任务栏歌词封面", "显示专辑封面，点击可展开歌曲控制", func() {
 				show := s.showTaskbarLyricsCover()
-				ui.Switch(c.Key("taskbar-lyrics-cover"), &show).Label("显示任务栏歌词封面").OnClick(func() {
+				settingSwitch(&show).Key("taskbar-lyrics-cover").Label("显示任务栏歌词封面").OnChange(func() {
 					a.setTaskbarLyricsCover(show)
 				})
 			})
-		}
+		})
 	})
 
 	group("缓存", func() {
-		row("缓存上限", a.cacheUsage(), func() {
-			labels := make([]string, len(cacheLimits))
-			chosen := cacheLimits[2].label
-			for i, l := range cacheLimits {
-				labels[i] = l.label
-				if l.mb == s.CacheMB {
-					chosen = l.label
-				}
-			}
-			if ui.Select(c.Key("cache"), &chosen, labels).Label("选择缓存上限").Width(150).Disabled(a.cacheMoving).Changed() {
-				for _, l := range cacheLimits {
-					if l.label == chosen {
-						s.CacheMB = l.mb
+		ui.DynamicOn(func() string { a.viewRevision(); return a.cacheUsage() }, func(usage string) {
+			row("缓存上限", usage, func() {
+				labels := make([]string, len(cacheLimits))
+				chosen := cacheLimits[2].label
+				for i, l := range cacheLimits {
+					labels[i] = l.label
+					if l.mb == s.CacheMB {
+						chosen = l.label
 					}
 				}
-				s.save()
-				a.redraw()
-				a.applyCacheLimit()
-			}
+				settingSelect(&chosen, labels).Key("cache").Label("选择缓存上限").Style(mygostyle.Width(150)).Disabled(func() bool {
+					a.viewRevision()
+					return a.cacheMoving
+				}).OnChange(func() {
+					for _, l := range cacheLimits {
+						if l.label == chosen {
+							s.CacheMB = l.mb
+						}
+					}
+					s.save()
+					a.redraw()
+					a.applyCacheLimit()
+				})
+			})
 		})
-		a.cacheDirectoryRow(c)
+		a.cacheDirectoryRow()
 		row("清除缓存", "", func() {
-			if ui.Button(c.Key("clear-cache"), "清除").Disabled(a.cacheMoving || a.cacheUsed <= 0).Clicked() {
-				a.clearCache()
-			}
+			ui.Button("清除").Key("clear-cache").Disabled(func() bool {
+				a.viewRevision()
+				return a.cacheMoving || a.cacheUsed <= 0
+			}).OnClick(a.action(a.clearCache))
 		})
 	})
 
@@ -408,7 +450,7 @@ func (a *app) settingsContent(c *ui.Context) {
 					chosen = option.label
 				}
 			}
-			if ui.Select(c.Key("backdrop-style"), &chosen, labels).Label("选择动态背景").Width(150).Changed() {
+			settingSelect(&chosen, labels).Key("backdrop-style").Label("选择动态背景").Style(mygostyle.Width(150)).OnChange(func() {
 				for _, option := range backdropStyles {
 					if option.label == chosen {
 						s.setBackdropStyle(option.id)
@@ -416,38 +458,41 @@ func (a *app) settingsContent(c *ui.Context) {
 				}
 				s.save()
 				a.redraw()
-			}
+			})
 		})
 	})
 
 	group("关于与更新", func() {
-		desc := ""
-		switch a.update.state {
-		case updateAvailable:
-			desc = "发现新版本 " + updateVersion(a.update.release.Version)
-		case updateReady:
-			desc = "新版本已就绪"
-		}
-		row("当前版本 "+mygo.App.Version(), desc, func() {
-			ui.Button(c.Key("check-updates"), "检查更新").OnClick(func() {
-				a.checkForUpdates(true)
+		ui.DynamicOn(func() string {
+			a.viewRevision()
+			switch a.update.state {
+			case updateAvailable:
+				return "发现新版本 " + updateVersion(a.update.release.Version)
+			case updateReady:
+				return "新版本已就绪"
+			}
+			return ""
+		}, func(desc string) {
+			row("当前版本 "+mygo.App.Version(), desc, func() {
+				ui.Button("检查更新").Key("check-updates").OnClick(a.action(func() { a.checkForUpdates(true) }))
 			})
 		})
-		last := ""
-		if t := s.LastUpdateCheck; !t.IsZero() {
-			last = "上次检查：" + commentTime(t, time.Now())
-		}
-		row("自动检查更新", last, func() {
-			on := s.autoCheckUpdates()
-			if ui.Switch(c.Key("update-checks"), &on).Label("自动检查更新").Changed() {
-				s.AutoCheckUpdates = &on
-				s.save()
+		ui.DynamicOn(func() time.Time { a.viewRevision(); return s.LastUpdateCheck }, func(check time.Time) {
+			last := ""
+			if !check.IsZero() {
+				last = "上次检查：" + commentTime(check, time.Now())
 			}
+			row("自动检查更新", last, func() {
+				on := s.autoCheckUpdates()
+				settingSwitch(&on).Key("update-checks").Label("自动检查更新").OnChange(func() {
+					s.AutoCheckUpdates = &on
+					s.save()
+				})
+			})
 		})
 		row("问题反馈", "", func() {
-			services := c.Services()
-			ui.Button(c.Key("feedback"), "打开").Label("打开问题反馈").OnClick(func() {
-				services.OpenURL("https://github.com/Amamiya23/mygo-qyin/issues")
+			ui.Button("打开").Key("feedback").Label("打开问题反馈").OnClick(func() {
+				c.OpenURL("https://github.com/Amamiya23/mygo-qyin/issues")
 			})
 		})
 	})

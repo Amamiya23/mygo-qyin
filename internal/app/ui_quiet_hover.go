@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,93 +13,61 @@ const listHoverGlideDuration = 175 * time.Millisecond
 const rowHoverRevealDelay = 120 * time.Millisecond
 const rowHoverFadeDuration = 120 * time.Millisecond
 
-func rowHoverReveal(c *ui.Context, row ui.Element, hovered bool) bool {
-	st := ui.Local(row, "hover-dwell", func() struct{ entered time.Time } {
-		return struct{ entered time.Time }{}
+func rowHoverReveal(row ui.Element, hovered func() bool) func() bool {
+	c := ui.Current()
+	dwell := ui.NewSignal(false)
+	var cancel func()
+	ui.Watch(hovered, func(in, _ bool) {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+		dwell.Set(false)
+		if in {
+			cancel = c.After(rowHoverRevealDelay, func() { dwell.Set(true) })
+		}
 	})
-	if !hovered {
-		st.entered = time.Time{}
-	}
-	if row.FocusVisible() {
-		return true
-	}
-	if !hovered {
-		return false
-	}
-	now := c.Now()
-	if st.entered.IsZero() {
-		st.entered = now
-	}
-	if wait := rowHoverRevealDelay - now.Sub(st.entered); wait > 0 {
-		c.After(wait)
-		return false
-	}
-	return true
-}
-
-type scrollHoverState struct {
-	lastY        float32
-	hasY         bool
-	quietUntil   time.Time
-	frozen       bool
-	freezeX      float32
-	freezeY      float32
-	hasFreezePos bool
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	return func() bool { return row.FocusVisible() || dwell.Get() }
 }
 
 // scrollHoverAllowed keeps stationary pointers from lighting up passing rows.
-// Call it after TrackScroll and before building the rows.
-func scrollHoverAllowed(c *ui.Context, container ui.Element, scrollY float32) bool {
-	st := ui.Local(container, "scroll-quiet", func() scrollHoverState { return scrollHoverState{} })
-	dy := scrollY - st.lastY
-	moving := st.hasY && (dy > 0.5 || dy < -0.5)
-	st.lastY, st.hasY = scrollY, true
-	if !moving && !st.frozen {
-		return true
-	}
-
-	now := c.Now()
-	if !moving && !now.Before(st.quietUntil) {
-		st.frozen = false
-		return true
-	}
-	x, y, over := container.PointerPosition()
-	if moving {
-		st.frozen = true
-		st.freezeX, st.freezeY, st.hasFreezePos = x, y, over
-		st.quietUntil = now.Add(scrollHoverQuiet)
-	} else if over {
-		dx, dy := x-st.freezeX, y-st.freezeY
-		if !st.hasFreezePos || dx*dx+dy*dy > 2.5*2.5 {
-			st.frozen = false
-			return true
+func scrollHoverAllowed(container ui.Element, scrollY func() float32) func() bool {
+	c := ui.Current()
+	allowed := ui.NewSignal(true)
+	var last, frozen ui.Point
+	var cancel func()
+	ui.Watch(scrollY, func(y, previous float32) {
+		if math.Abs(float64(y-previous)) <= 0.5 {
+			return
 		}
-	}
-	if over {
-		c.After(st.quietUntil.Sub(now))
-	}
-	return false
+		frozen = last
+		allowed.Set(false)
+		if cancel != nil {
+			cancel()
+		}
+		cancel = c.After(scrollHoverQuiet, func() { allowed.Set(true) })
+	})
+	container.OnPointerMove(func(x, y float32) {
+		last = ui.Point{X: x, Y: y}
+		dx, dy := x-frozen.X, y-frozen.Y
+		if dx*dx+dy*dy > 6.25 {
+			allowed.Set(true)
+		}
+	})
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	return allowed.Get
 }
 
-func quietRowBackground(row ui.Element, p palette, playing, hovered bool) ui.Color {
-	engaged := row.Pressed() || row.FocusVisible()
-	bg := ui.Transparent
-	switch {
-	case playing && engaged:
-		bg = radixGreen(p.dark, 5)
-	case playing && hovered:
-		bg = radixGreen(p.dark, 4)
-	case playing:
-		bg = radixGreen(p.dark, 3)
-	case engaged:
-		bg = p.hover
-	case hovered:
-		bg = quietHoverTint(p)
-	}
-	return row.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond})
-}
-
-func quietHoverTint(p palette) ui.Color {
+func quietHoverTint(p palette) s.Color {
 	if p.hover.A > 0 && p.hover.A < 255 {
 		return p.hover.Alpha(0.65)
 	}
@@ -106,28 +75,78 @@ func quietHoverTint(p palette) ui.Color {
 }
 
 type hoverGlideTarget struct {
-	active, anchor bool
-	rect, clip     ui.Rect
-	hasClip        bool
+	current *ui.Signal[hoverGlideRow]
+	clip    ui.Element
 }
 
-func (t *hoverGlideTarget) row(row ui.Element, highlighted, hovered bool) {
-	if !hovered && (t.active || t.anchor || !row.FocusVisible()) {
-		return
-	}
-	if r := row.LayoutBounds(); r.W > 0 && r.H > 0 {
-		*t = hoverGlideTarget{active: !highlighted, anchor: highlighted, rect: r}
-	}
+type hoverGlideRow struct {
+	row, clip ui.Element
+	active    bool
 }
 
-// background keeps each row's own selection and engaged feedback. A nil
-// target lets a grid item keep its individual hover instead.
-func (t *hoverGlideTarget) background(row ui.Element, p palette, playing, hovered bool) {
+// within lets rows in a scroll view share the capsule with rows outside it.
+func (t hoverGlideTarget) within(clip ui.Element) *hoverGlideTarget {
+	t.clip = clip
+	return &t
+}
+
+func (t *hoverGlideTarget) bind(row ui.Element, highlighted, allowHover func() bool) func() bool {
+	inside := ui.NewSignal(false)
+	row.OnHover(inside.Set)
+	hovered := func() bool { return inside.Get() && allowHover() }
 	if t != nil {
-		t.row(row, playing, hovered)
-		hovered = false
+		type hoverState struct{ over, highlighted bool }
+		ui.Watch(func() hoverState {
+			over := hovered() || row.FocusVisible()
+			return hoverState{over, over && highlighted()}
+		}, func(state, _ hoverState) {
+			if state.over {
+				t.current.Set(hoverGlideRow{row: row, clip: t.clip, active: !state.highlighted})
+			} else if t.current.Peek().row == row {
+				t.current.Set(hoverGlideRow{})
+			}
+		})
+		ui.OnCleanup(func() {
+			if t.current.Peek().row == row {
+				t.current.Set(hoverGlideRow{})
+			}
+		})
 	}
-	row.Background(quietRowBackground(row, p, playing, hovered))
+	return hovered
+}
+
+// background gives the current and pressed row its own color. The glide
+// provides the hover fill when present.
+func (t *hoverGlideTarget) background(row ui.Element, p palette, playing, allowHover func() bool) func() bool {
+	c := ui.Current()
+	hovered := t.bind(row, playing, allowHover)
+	pressed := ui.NewSignal(false)
+	row.OnPress(pressed.Set)
+	transition := ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 100 * time.Millisecond}})
+	instant := ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: -1}})
+	row.Style(s.Background(func() s.Color {
+		on, engaged := playing(), pressed.Get() || row.FocusVisible()
+		switch {
+		case on && engaged:
+			return radixGreen(p.dark, 5)
+		case on && hovered():
+			return radixGreen(p.dark, 4)
+		case on:
+			return radixGreen(p.dark, 3)
+		case engaged:
+			return p.hover
+		case t == nil && hovered():
+			return quietHoverTint(p)
+		default:
+			return s.Transparent
+		}
+	}), s.Dynamic(func() s.Attr {
+		if c.Preferences().ReduceMotion {
+			return instant
+		}
+		return transition
+	}))
+	return hovered
 }
 
 type hoverGlideState struct {
@@ -140,15 +159,21 @@ type hoverGlideState struct {
 	lastPaint     time.Time
 }
 
-// hoverGlide gives this build its own target. Virtual list rows write it
-// during layout, so Draw reads it at paint time along with ordinary rows'
-// targets. Only the animation state survives the next build.
-func hoverGlide(c *ui.Context, container ui.Element, fill ui.Color, radius float32, duration time.Duration, top, bottom float32) *hoverGlideTarget {
-	st := ui.Local(container, "hover-glide", func() hoverGlideState { return hoverGlideState{} })
-	target := &hoverGlideTarget{}
-	bounds := container.LayoutBounds()
-	reduceMotion := c.Preferences().ReduceMotion
+// hoverGlide draws one highlight that follows the current hover target.
+func hoverGlide(container ui.Element, fill s.Color, radius float32, duration time.Duration, top, bottom float32) *hoverGlideTarget {
+	c := ui.Current()
+	st := &hoverGlideState{}
+	target := &hoverGlideTarget{current: ui.NewSignal(hoverGlideRow{})}
+	ui.Effect(func() {
+		target.current.Get()
+		container.Repaint()
+	})
 	container.Draw(func(p *ui.Painter, r ui.Rect) {
+		current := target.current.Peek()
+		row, active := current.row, current.active
+		anchor := !active && row.Valid()
+		bounds := container.LayoutBounds()
+		reduceMotion := c.Preferences().ReduceMotion
 		now := p.Now()
 		dt := min(0.25, max(0, now.Sub(st.lastPaint).Seconds()))
 		if st.lastPaint.IsZero() {
@@ -157,24 +182,24 @@ func hoverGlide(c *ui.Context, container ui.Element, fill ui.Color, radius float
 		st.lastPaint = now
 
 		moveDt := dt
-		if target.active || target.anchor {
-			rect := target.rect
+		if active || anchor {
+			rect := row.LayoutBounds()
 			rect.X -= bounds.X
 			rect.Y -= bounds.Y
-			if !st.shown || target.anchor || reduceMotion || math.Abs(float64(rect.Y-st.pos.Y)) > 4.5*float64(rect.H) {
+			if !st.shown || anchor || reduceMotion || math.Abs(float64(rect.Y-st.pos.Y)) > 4.5*float64(rect.H) {
 				st.pos, st.from, st.to = rect, rect, rect
 			} else if rect != st.to {
 				st.from, st.to, st.elapsed = st.pos, rect, 0
 				moveDt = 0
 			}
 			st.shown = true
-			st.clip, st.hasClip = target.clip, target.hasClip
+			st.clip, st.hasClip = current.clip.LayoutBounds(), current.clip.Valid()
 			st.clip.X -= bounds.X
 			st.clip.Y -= bounds.Y
 		}
 
 		wantAlpha := float32(0)
-		if target.active {
+		if active {
 			wantAlpha = 1
 		}
 		fadeDt := dt
@@ -182,7 +207,7 @@ func hoverGlide(c *ui.Context, container ui.Element, fill ui.Color, radius float
 			st.goal = wantAlpha
 			fadeDt = min(dt, 1.0/120)
 		}
-		if target.anchor || reduceMotion {
+		if anchor || reduceMotion {
 			st.alpha = wantAlpha
 		} else {
 			st.alpha = wantAlpha + (st.alpha-wantAlpha)*float32(math.Exp(-45*fadeDt))
@@ -190,8 +215,8 @@ func hoverGlide(c *ui.Context, container ui.Element, fill ui.Color, radius float
 		if math.Abs(float64(st.alpha-wantAlpha)) <= 0.005 {
 			st.alpha = wantAlpha
 		}
-		if st.alpha == 0 && !target.active {
-			st.shown = target.anchor
+		if st.alpha == 0 && !active {
+			st.shown = anchor
 			return
 		}
 
@@ -209,7 +234,7 @@ func hoverGlide(c *ui.Context, container ui.Element, fill ui.Color, radius float
 			}
 		}
 		if st.alpha != wantAlpha || st.pos != st.to {
-			p.AnimationFrame()
+			p.RepaintNext()
 		}
 		pill := st.pos
 		pill.X += r.X

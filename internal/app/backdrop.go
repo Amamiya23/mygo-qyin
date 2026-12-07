@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
@@ -260,7 +261,7 @@ type backdropCache struct {
 	before   *ui.Canvas // the song before's, fading out over it
 	fadeAt   time.Time  // when it began to
 	art      *artwork
-	tint     ui.Color
+	tint     mygostyle.Color
 	style    string
 	at       time.Time // when it was painted
 	drift    float64   // the clouds' time, in seconds, which stops on pause
@@ -271,10 +272,24 @@ type backdropCache struct {
 }
 
 // backdrop paints the selected backdrop behind Now Playing.
-func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color) {
+func (a *app) backdrop(art *artwork, tint mygostyle.Color) {
+	c := ui.Current()
 	pl := a.pl
-	style, still := a.settings.backdropStyle(), c.Preferences().ReduceMotion
-	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+	el := ui.Box().Style(fullPlaybackLayer()).PassThrough(true)
+	settings := ui.NewMemo(func() struct {
+		style          string
+		still, playing bool
+	} {
+		a.viewRevision()
+		return struct {
+			style          string
+			still, playing bool
+		}{a.settings.backdropStyle(), c.Preferences().ReduceMotion, pl.Playing()}
+	})
+	ui.Effect(func() { settings.Get(); el.Repaint() })
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		prefs := settings.Peek()
+		style, still := prefs.style, prefs.still
 		gpu := p.Accelerated()
 		scale := p.Scale()
 		cw := max(1, int(math.Ceil(float64(r.W*scale))))
@@ -336,13 +351,13 @@ func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color) {
 				// Eased out, as it fades.
 				k = 1 - (1-k)*(1-k)*(1-k)
 				p.ImageRegion(bd.before.Bitmap(), ui.Rect{}, r, ui.ImageOptions{Tint: white.Alpha(1 - k)})
-				p.AnimationFrame()
+				p.RepaintNext()
 			} else {
 				bd.before = nil
 			}
 		}
 		if moved {
-			p.After(backdropFrame)
+			p.RepaintAfter(backdropFrame)
 		}
 	})
 }
@@ -384,7 +399,7 @@ func (bd *backdropCache) stepDrift(now time.Time, playing bool) {
 }
 
 // drawBackdrop paints the still backdrop in r.
-func drawBackdrop(p *ui.Painter, r ui.Rect, art *artwork, tint ui.Color) {
+func drawBackdrop(p *ui.Painter, r ui.Rect, art *artwork, tint mygostyle.Color) {
 	top, foot := backdropColors(tint)
 	var blurred *ui.Bitmap
 	var cover ui.Rect
@@ -403,11 +418,11 @@ func drawBackdrop(p *ui.Painter, r ui.Rect, art *artwork, tint ui.Color) {
 }
 
 // drawFlow paints the overlapping cover colors at drift seconds.
-func drawFlow(p *ui.Painter, r ui.Rect, art *artwork, tint ui.Color, drift float32) {
+func drawFlow(p *ui.Painter, r ui.Rect, art *artwork, tint mygostyle.Color, drift float32) {
 	drawFlowInto(p, r, art, tint, drift, make(map[string]any, 5))
 }
 
-func drawFlowInto(p *ui.Painter, r ui.Rect, art *artwork, tint ui.Color, drift float32, uniforms map[string]any) {
+func drawFlowInto(p *ui.Painter, r ui.Rect, art *artwork, tint mygostyle.Color, drift float32, uniforms map[string]any) {
 	top, foot := backdropColors(tint)
 	var blurred *ui.Bitmap
 	if art != nil {
@@ -435,7 +450,7 @@ func coverRect(r ui.Rect, w, h float32) ui.Rect {
 // for a cover of tint: its hue, deep and rich, at the same depth whatever
 // the cover, so that white reads over it, as NetEase's player paints it.
 // A gray cover stays gray.
-func backdropColors(tint ui.Color) (top, foot ui.Color) {
+func backdropColors(tint mygostyle.Color) (top, foot mygostyle.Color) {
 	h, s, _ := hsv(float64(tint.R)/255, float64(tint.G)/255, float64(tint.B)/255)
 	if s > 0.12 {
 		s = min(max(s*1.3, 0.45), 0.66)
@@ -444,11 +459,11 @@ func backdropColors(tint ui.Color) (top, foot ui.Color) {
 }
 
 // drawFog paints the fog of tint in r at drift seconds, lit by bass.
-func drawFog(p *ui.Painter, r ui.Rect, tint ui.Color, drift, bass float32) {
+func drawFog(p *ui.Painter, r ui.Rect, tint mygostyle.Color, drift, bass float32) {
 	drawFogInto(p, r, tint, drift, bass, make(map[string]any, 4))
 }
 
-func drawFogInto(p *ui.Painter, r ui.Rect, tint ui.Color, drift, bass float32, uniforms map[string]any) {
+func drawFogInto(p *ui.Painter, r ui.Rect, tint mygostyle.Color, drift, bass float32, uniforms map[string]any) {
 	deep, fog := fogColors(tint)
 	clear(uniforms)
 	uniforms["Time"] = drift
@@ -461,7 +476,7 @@ func drawFogInto(p *ui.Painter, r ui.Rect, tint ui.Color, drift, bass float32, u
 // fogColors returns the deep shade behind the fog and the fog's own for a
 // cover of tint: its hue, rich, at the same depths whatever the cover, so
 // that white reads over them. A gray cover stays gray.
-func fogColors(tint ui.Color) (deep, fog ui.Color) {
+func fogColors(tint mygostyle.Color) (deep, fog mygostyle.Color) {
 	h, s, _ := hsv(float64(tint.R)/255, float64(tint.G)/255, float64(tint.B)/255)
 	if s > 0.12 {
 		s = min(max(s*1.3, 0.6), 0.85)
@@ -470,7 +485,7 @@ func fogColors(tint ui.Color) (deep, fog ui.Color) {
 }
 
 // hsvColor is the color of hue h (degrees), saturation s and value v.
-func hsvColor(h, s, v float64) ui.Color {
+func hsvColor(h, s, v float64) mygostyle.Color {
 	c := v * s
 	x := c * (1 - math.Abs(math.Mod(h/60, 2)-1))
 	var r, g, b float64
@@ -489,7 +504,7 @@ func hsvColor(h, s, v float64) ui.Color {
 		r, b = c, x
 	}
 	m := v - c
-	return ui.RGB(uint8((r+m)*255+0.5), uint8((g+m)*255+0.5), uint8((b+m)*255+0.5))
+	return mygostyle.RGB(uint8((r+m)*255+0.5), uint8((g+m)*255+0.5), uint8((b+m)*255+0.5))
 }
 
 // backdropOver paints the backdrop again over band, a strip of win, the

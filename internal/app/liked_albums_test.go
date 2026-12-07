@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image/color"
 	"image/png"
 	"math"
 	"os"
@@ -75,7 +74,7 @@ func TestLikedTabsKeepHeaderGeometry(t *testing.T) {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			a := likedLayoutApp()
 			a.open(route{page: pagePlaylist, id: 7})
-			tt := ui.NewTester(a.view, width, 800)
+			tt := ui.NewTester(a.view, float32(width), 800)
 			tt.Frame()
 			songsTab, albumsTab := likedBounds(t, tt, "单曲"), likedBounds(t, tt, "专辑")
 			if err := tt.Click("专辑"); err != nil {
@@ -108,7 +107,7 @@ func TestLikedTabsRememberIndependentScroll(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	startSong := likedBounds(t, tt, "喜欢的单曲01")
-	tt.Scroll(1000, 550, 0, 72)
+	tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 72)
 	tt.Frame()
 	song := likedBounds(t, tt, "喜欢的单曲01")
 	if startSong.Y-song.Y < 20 {
@@ -119,7 +118,7 @@ func TestLikedTabsRememberIndependentScroll(t *testing.T) {
 	}
 	tt.Frame()
 	startAlbum := likedBounds(t, tt, "迷跡波")
-	tt.Scroll(1000, 550, 0, 120)
+	tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 120)
 	tt.Frame()
 	album := likedBounds(t, tt, "迷跡波")
 	if startAlbum.Y-album.Y < 20 {
@@ -227,6 +226,7 @@ func TestLikedAlbumPaginationAndRefresh(t *testing.T) {
 		t.Fatalf("next offset: %d", offset)
 	}
 	d.page.loading, d.page.err = false, "offline"
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click("重试"); err != nil {
 		t.Fatal(err)
@@ -235,6 +235,7 @@ func TestLikedAlbumPaginationAndRefresh(t *testing.T) {
 		t.Fatalf("retry offset: %d", offset)
 	}
 	d.page = paged{loaded: true}
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click("刷新收藏专辑"); err != nil {
 		t.Fatal(err)
@@ -278,6 +279,7 @@ func TestAlbumHeartWritesAndConfirms(t *testing.T) {
 	if d.liked || !d.likeKnown || a.likedAlbums != nil {
 		t.Fatal("confirmed unfavorite did not update collection")
 	}
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click("收藏专辑"); err != nil {
 		t.Fatal(err)
@@ -317,6 +319,7 @@ func TestAlbumHeartRetriesUnknownStatus(t *testing.T) {
 		t.Fatalf("retry MID: %s; writes: %d", mid, len(writes))
 	}
 	a.albumLikeStatusAnswered(42, d, true, nil)
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click("取消收藏专辑"); err != nil {
 		t.Fatal(err)
@@ -383,22 +386,18 @@ func TestLibraryTabsAnimateSelection(t *testing.T) {
 			tester.Advance(time.Second)
 			tester.Frame()
 			tester.Advance(time.Second)
-			first, _ := tester.Find("单曲")
-			second, _ := tester.Find("专辑")
-			pixel := func(r ui.Rect) color.RGBA {
-				return tester.Image().RGBAAt(int(r.X-8), int(r.Y+r.H/2))
-			}
-			firstBefore, secondBefore := pixel(first), pixel(second)
+			before := a.collectionTabs.Peek()
 			if err := tester.Click(tt.next); err != nil {
 				t.Fatal(err)
 			}
-			if pixel(first) != firstBefore || pixel(second) != secondBefore {
-				t.Fatal("the selected capsule jumped to the new segment before the animation advanced")
+			target := float32(a.route.tab)
+			if target == before || a.collectionTabs.Peek() == target {
+				t.Fatalf("tab selection snapped from %g to %g", before, target)
 			}
 			tester.Advance(400 * time.Millisecond)
 			tester.Frame()
-			if pixel(first) == firstBefore || pixel(second) == secondBefore {
-				t.Fatal("the selected capsule did not move to the new segment")
+			if got := a.collectionTabs.Peek(); got != target {
+				t.Fatalf("tab selection settled at %g, want %g", got, target)
 			}
 		})
 	}
@@ -496,6 +495,7 @@ func TestPurchasedPaginationAndRefresh(t *testing.T) {
 		t.Fatalf("request %+v", got)
 	}
 	d.page.loading, d.page.err = false, "offline"
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click("重试"); err != nil {
 		t.Fatal(err)
@@ -504,6 +504,7 @@ func TestPurchasedPaginationAndRefresh(t *testing.T) {
 		t.Fatalf("retry %+v", got)
 	}
 	d.page = paged{loaded: true}
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click("刷新已购音乐"); err != nil {
 		t.Fatal(err)

@@ -187,12 +187,13 @@ func (a *app) activateUpdate() {
 }
 
 func (a *app) postUpdate(fn func()) {
+	apply := a.action(fn)
 	if a.postFn != nil {
-		a.postFn(fn)
+		a.postFn(apply)
 	} else if a.win != nil {
 		a.win.Update(func() {
 			if !a.quitting {
-				fn()
+				apply()
 			}
 		})
 	}
@@ -207,9 +208,10 @@ func (a *app) showUpdateMain() {
 func (a *app) updateToast(message string) {
 	if a.settingsWin != nil && a.settingsWin.IsFocused() {
 		a.update.settingsToast = message
-		a.settingsWin.Invalidate()
+		a.refreshView()
 		return
 	}
 	a.showUpdateMain()
 	a.toast = message
+	a.refreshView()
 }

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/player"
@@ -378,72 +379,71 @@ func (a *app) morePurchased(tab int, d *purchasedData) {
 	}()
 }
 
-func (a *app) purchasedPage(c *ui.Context) {
+func (a *app) purchasedPage() {
 	if a.profile == nil {
-		top, bottom := a.insets(c)
-		ui.Column(c).Grow(1).Padding(top, 0, bottom, 0).Center().Gap(12).Children(func() {
-			ui.Text(c, "登录后查看已购音乐").FontSize(13).TextColor(a.pal.muted)
-			if ui.Button(c, "登录 QQ 音乐").Clicked() {
+		top, bottom := a.insets()
+		ui.Column().Style(s.Grow(1), s.Padding(top, 0, bottom, 0), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+			ui.Text("登录后查看已购音乐").Style(s.FontSize(13), s.TextColor(a.pal.muted))
+			ui.Button("登录 QQ 音乐").OnClick(func() {
 				a.openLogin()
-			}
+			})
 		})
 		return
 	}
 	tab := a.route.tab
 	d := a.purchased[tab]
 	content := route{page: pagePurchased}
-	header := func(c *ui.Context) { a.purchasedHeader(c, d) }
-	foot := func(c *ui.Context) {
-		a.pageFoot(c, &d.page, func() { a.morePurchased(tab, d) })
+	header := func() { a.purchasedHeader(d) }
+	foot := func() {
+		a.pageFoot(&d.page, func() { a.morePurchased(tab, d) })
 		if d.page.loaded && len(d.songs)+len(d.albums) == 0 {
 			label := "暂无已购单曲"
 			if tab == purchasedAlbums {
 				label = "暂无已购专辑"
 			}
-			a.empty(c, label)
+			a.empty(label)
 		}
 	}
 	if tab == purchasedSongs {
 		if !d.page.loaded && d.page.loading {
-			a.listPageWithKey(c, content, &a.purchasedScroll[purchasedSongs].ListState, func() {
-				a.underTop, a.underBottom = false, true
-				a.trackSkeletonRows(c, a.pageShimmer(c), true, header)
+			a.listPageWithKey(content, &a.purchasedScroll[purchasedSongs], func() {
+				a.trackSkeletonRows(a.pageShimmer(), true, header)
 			})
 			return
 		}
-		a.trackRowsWithKey(c, content, &a.purchasedScroll[purchasedSongs], d.songs, true, header, foot)
+		a.trackRowsWithKey(content, &a.purchasedScroll[purchasedSongs], d.songs, true, header, foot)
 		return
 	}
-	a.listPageWithKey(c, content, &a.purchasedScroll[tab].ListState, func() {
-		header(c)
-		a.albumGrid(c, d.albums)
+	a.listPageWithKey(content, &a.purchasedScroll[tab], func() {
+		header()
+		a.albumGrid(d.albums)
 		if !d.page.loaded && d.page.loading {
-			a.playlistCardsSkeleton(c, a.pageShimmer(c), a.columns(c, 156), 156, false)
+			a.playlistCardsSkeleton(a.pageShimmer(), a.columns(156), 156, false)
 			return
 		}
-		foot(c)
+		foot()
 	})
 }
 
-func (a *app) purchasedHeader(c *ui.Context, d *purchasedData) {
-	a.heading(c, "已购音乐", "")
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Margin(0, 0, 18, 0).Children(func() {
+func (a *app) purchasedHeader(d *purchasedData) {
+	a.heading("已购音乐", "")
+	ui.Row().Style(s.Align(s.Center), s.Gap(12), s.Margin(0, 0, 18, 0)).Children(func() {
 		tab := a.route.tab
-		if segmented(c.Key("purchased-kind"), &tab, "专辑", "单曲") {
+		segmentedWithPosition(&tab, func() {
 			r := a.route
 			r.tab = tab
 			a.show(r)
-		}
-		ui.Box(c).Grow(1)
+		}, a.collectionTabs, "专辑", "单曲")
+		ui.Box().Style(s.Grow(1))
 		if len(d.songs) > 0 {
-			pillButton(c.Key("play-purchased"), iconPlay, "播放", a.pal.accent, a.pal.onAccent).OnClick(func() {
+			pillButton(iconPlay, "播放", a.pal.accent, a.pal.onAccent).OnClick(func() {
 				if a.pl.Shuffle() {
 					a.pl.ToggleShuffle()
 				}
 				a.pl.PlayQueue(d.songs, firstPlayable(d.songs))
 			})
 		}
-		iconButton(c.Key("refresh-purchased"), iconReload, 17, a.pal.muted, "刷新已购音乐").Disabled(d.page.loading).
+		iconButton(iconReload, 17, a.pal.muted, "刷新已购音乐").Disabled(d.page.loading).
 			OnClick(func() { a.loadPurchased(a.route.tab, true) })
 	})
 }

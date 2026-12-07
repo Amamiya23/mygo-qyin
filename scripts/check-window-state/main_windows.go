@@ -137,7 +137,7 @@ func checkCycle(t target, store *memoryStore, cycle, cycles int) error {
 		Title: "Window state regression", StateKey: t.key,
 		Width: t.width, Height: t.height, Hidden: true,
 		TitleBarStyle: mygo.TitleBarHidden,
-		Content:       ui.View(func(*ui.Context) {}),
+		Content:       ui.View(func() {}),
 	})
 	var actual pixelRect
 	ok, _, rectErr := getWindowRect.Call(w.NativeHandle(), uintptr(unsafe.Pointer(&actual)))

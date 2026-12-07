@@ -358,12 +358,14 @@ func TestTaskbarLyricsCoverFollowsCurrentTrack(t *testing.T) {
 	track.ID++
 	track.Album.PicURL = blueURL
 	a.pl.Cue([]qqmusic.Track{track})
+	a.redraw()
 	tt.Frame()
 	red, blue = taskbarCoverColors(tt.Image())
 	if red != 0 || blue != 0 || !taskbarFrameHasInk(tt.Image()) {
 		t.Fatalf("pending track retained a stale cover or lost its placeholder: red=%d blue=%d", red, blue)
 	}
 	a.art.add(blueKey, &artwork{failed: true, used: a.art.now()})
+	a.refreshArt()
 	tt.Frame()
 	red, blue = taskbarCoverColors(tt.Image())
 	if red != 0 || blue != 0 || !taskbarFrameHasInk(tt.Image()) {
@@ -372,6 +374,7 @@ func TestTaskbarLyricsCoverFollowsCurrentTrack(t *testing.T) {
 
 	delete(a.art.busy, blueKey)
 	a.art.add(blueKey, &artwork{bmp: taskbarCoverBitmap(color.RGBA{B: 255, A: 255})})
+	a.refreshArt()
 	tt.Frame()
 	red, blue = taskbarCoverColors(tt.Image())
 	if red != 0 || blue == 0 {
@@ -380,18 +383,19 @@ func TestTaskbarLyricsCoverFollowsCurrentTrack(t *testing.T) {
 
 	track.Album.PicURL = ""
 	a.pl.Cue([]qqmusic.Track{track})
+	a.redraw()
 	tt.Frame()
 	if taskbarFrameHasInk(tt.Image()) {
 		t.Fatal("a track without artwork kept the old cover or a reserved placeholder")
 	}
 	track.Album.PicURL = redURL
 	a.pl.Cue([]qqmusic.Track{track})
+	a.redraw()
 	tt.Frame()
 	if red, _ := taskbarCoverColors(tt.Image()); red == 0 {
 		t.Fatal("fixture did not restore a cover before clearing the current track")
 	}
-	d.a = newTestApp()
-	d.a.settings.TaskbarLyrics = true
+	a.pl.Remove(0)
 	tt.Frame()
 	if taskbarFrameHasInk(tt.Image()) {
 		t.Fatal("clearing the current track left its cover on the taskbar")

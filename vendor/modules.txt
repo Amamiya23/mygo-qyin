@@ -43,7 +43,7 @@ github.com/ebitengine/purego/internal/cgo
 github.com/ebitengine/purego/internal/fakecgo
 github.com/ebitengine/purego/internal/strings
 github.com/ebitengine/purego/objc
-# github.com/egoist/mygo v0.11.0
+# github.com/egoist/mygo v1.0.0-beta.2
 ## explicit; go 1.27.3
 github.com/egoist/mygo
 github.com/egoist/mygo/audio
@@ -60,6 +60,8 @@ github.com/egoist/mygo/internal/gpu/d3d11
 github.com/egoist/mygo/internal/gpu/d3d11/device
 github.com/egoist/mygo/internal/gpu/gl
 github.com/egoist/mygo/internal/gpu/metal
+github.com/egoist/mygo/internal/gpu/vulkan
+github.com/egoist/mygo/internal/gridlayout
 github.com/egoist/mygo/internal/i18ngen
 github.com/egoist/mygo/internal/i18nlink
 github.com/egoist/mygo/internal/imagesrc
@@ -81,6 +83,7 @@ github.com/egoist/mygo/internal/nsis
 github.com/egoist/mygo/internal/pacing
 github.com/egoist/mygo/internal/platform
 github.com/egoist/mygo/internal/raster
+github.com/egoist/mygo/internal/reactive
 github.com/egoist/mygo/internal/rope
 github.com/egoist/mygo/internal/scene
 github.com/egoist/mygo/internal/schemehost
@@ -91,9 +94,12 @@ github.com/egoist/mygo/internal/shaderir/glsl
 github.com/egoist/mygo/internal/shaderir/hlsl
 github.com/egoist/mygo/internal/shaderir/interp
 github.com/egoist/mygo/internal/shaderir/msl
+github.com/egoist/mygo/internal/shaderir/spirv
+github.com/egoist/mygo/internal/styleattr
 github.com/egoist/mygo/internal/surface
 github.com/egoist/mygo/internal/svg
 github.com/egoist/mygo/internal/text
+github.com/egoist/mygo/internal/texture
 github.com/egoist/mygo/internal/tsgen
 github.com/egoist/mygo/internal/uimigrate
 github.com/egoist/mygo/internal/uivet
@@ -104,12 +110,14 @@ github.com/egoist/mygo/internal/viewhost
 github.com/egoist/mygo/internal/watchdriver
 github.com/egoist/mygo/internal/web
 github.com/egoist/mygo/internal/webview2
+github.com/egoist/mygo/internal/widecolor
 github.com/egoist/mygo/internal/windows
 github.com/egoist/mygo/locales/ja
 github.com/egoist/mygo/locales/zh-Hans
 github.com/egoist/mygo/locales/zh-Hant
 github.com/egoist/mygo/netproxy
 github.com/egoist/mygo/plugins/glass
+github.com/egoist/mygo/style
 github.com/egoist/mygo/transfer
 github.com/egoist/mygo/ui
 github.com/egoist/mygo/ui/shader
@@ -181,9 +189,7 @@ golang.org/x/crypto/hkdf
 golang.org/x/crypto/sha3
 # golang.org/x/image v0.46.0
 ## explicit; go 1.26.0
-golang.org/x/image/bmp
 golang.org/x/image/draw
-golang.org/x/image/internal/safemath
 golang.org/x/image/math/f64
 golang.org/x/image/riff
 golang.org/x/image/vp8

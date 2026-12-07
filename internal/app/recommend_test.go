@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -41,13 +42,14 @@ func TestSongShelfPlayback(t *testing.T) {
 			a := songShelfApp()
 			shelf := &a.songShelves.shelves[0]
 			shelf.Tracks[0].Privilege = &qqmusic.Privilege{St: -1}
-			view := func(c *ui.Context) {
+			view := func() {
+				c := ui.Current()
 				a.pal = paletteFor(c.Theme())
-				ui.Column(c).Fill().Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					if all {
-						a.songShelfPage(c)
+						a.songShelfPage()
 					} else {
-						a.songShelf(c, shelf, true)
+						a.songShelf(shelf, func() bool { return true })
 					}
 				})
 			}
@@ -90,20 +92,20 @@ func TestSongShelfNavigationAndRefresh(t *testing.T) {
 	queue, daily := a.pl.Queue(), a.daily
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	tt.Scroll(1000, 500, 0, 160)
+	tt.Scroll(ui.Point{X: 1000, Y: 500}, 0, 160)
 	tt.Advance(time.Second)
 	tt.Frame()
-	homeY := a.pageState().scroll.Y
+	homeY := a.pageState().scroll.Y()
 	a.open(route{page: pageSongShelf, shelf: snapshot})
 	tt.Frame()
 	detailRoute := a.route
 	if detailRoute.page != pageSongShelf || detailRoute.shelf != snapshot {
 		t.Fatal("opening the saved recommendation did not keep its snapshot")
 	}
-	tt.Scroll(1000, 500, 0, 320)
+	tt.Scroll(ui.Point{X: 1000, Y: 500}, 0, 320)
 	tt.Advance(time.Second)
 	tt.Frame()
-	detailY := a.pageState().tracks.scroll.Y
+	detailY := a.pageState().tracks.scroll.Y()
 	if detailY <= 0 {
 		t.Fatal("detail did not scroll")
 	}
@@ -111,10 +113,10 @@ func TestSongShelfNavigationAndRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if math.Abs(float64(a.pageState().scroll.Y-homeY)) > 1 {
+	if math.Abs(float64(a.pageState().scroll.Y()-homeY)) > 1 {
 		t.Fatal("returning from the shelf lost the home scroll position")
 	}
-	tt.Scroll(1000, 400, 0, -1000)
+	tt.Scroll(ui.Point{X: 1000, Y: 400}, 0, -1000)
 	tt.Advance(time.Second)
 	tt.Frame()
 	if err := tt.Click("更换歌曲推荐"); err != nil {
@@ -135,7 +137,7 @@ func TestSongShelfNavigationAndRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route != detailRoute || len(a.route.shelf.Tracks) != 30 || math.Abs(float64(a.pageState().tracks.scroll.Y-detailY)) > 1 {
+	if a.route != detailRoute || len(a.route.shelf.Tracks) != 30 || math.Abs(float64(a.pageState().tracks.scroll.Y()-detailY)) > 1 {
 		t.Fatal("refresh replaced the previously opened shelf or its scroll position")
 	}
 }
@@ -145,9 +147,12 @@ func TestSongShelfCarouselTailPlayback(t *testing.T) {
 	a := songShelfApp()
 	shelf := &a.songShelves.shelves[0]
 	shelf.Tracks = shelf.Tracks[:9]
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		ui.Column(c).Fill().Children(func() { a.songShelf(c.Key(shelf), shelf, true) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			a.songShelf(shelf, func() bool { return true })
+		})
 	}, 1200, 500)
 	tt.Frame()
 	if err := tt.Click(shelf.Tracks[8].Name); err == nil {
@@ -184,9 +189,12 @@ func TestSongShelfCarouselTailPlayback(t *testing.T) {
 func TestSongShelfCarouselRapidClicks(t *testing.T) {
 	a := songShelfApp()
 	shelf := &a.songShelves.shelves[0]
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		ui.Column(c).Fill().Children(func() { a.songShelf(c.Key(shelf), shelf, true) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			a.songShelf(shelf, func() bool { return true })
+		})
 	}, 1200, 500)
 	tt.Frame()
 	for i := 0; i < 8; i++ {
@@ -223,13 +231,16 @@ func TestSongShelfCarouselIndependentAndRefresh(t *testing.T) {
 	d := a.songShelves
 	d.shelves[0].Tracks = d.shelves[0].Tracks[:9]
 	d.shelves[1].Tracks = songShelfApp().songShelves.shelves[0].Tracks[10:19]
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		ui.Column(c).Fill().Children(func() {
-			for i := range d.shelves {
-				shelf := &d.shelves[i]
-				a.songShelf(c.Key(shelf), shelf, true)
-			}
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Dynamic(func() {
+				a.viewRevision()
+				for i := range d.shelves {
+					a.songShelf(&d.shelves[i], func() bool { return true })
+				}
+			})
 		})
 	}, 1200, 700)
 	tt.Frame()
@@ -252,6 +263,7 @@ func TestSongShelfCarouselIndependentAndRefresh(t *testing.T) {
 	}
 	updated := append([]qqmusic.SongShelf(nil), d.shelves...)
 	a.songShelvesAnswered(d, updated, nil)
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click(d.shelves[0].Tracks[0].Name); err != nil {
 		t.Fatal(err)
@@ -273,10 +285,10 @@ func TestSongShelfCarouselNavigation(t *testing.T) {
 	}
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	tt.Scroll(1000, 500, 0, 80)
+	tt.Scroll(ui.Point{X: 1000, Y: 500}, 0, 80)
 	tt.Advance(time.Second)
 	tt.Frame()
-	homeY := a.pageState().scroll.Y
+	homeY := a.pageState().scroll.Y()
 	if homeY <= 0 {
 		t.Fatal("the shelf intercepted ordinary vertical scrolling")
 	}
@@ -284,7 +296,7 @@ func TestSongShelfCarouselNavigation(t *testing.T) {
 	tt.Frame()
 	a.back()
 	tt.Frame()
-	if math.Abs(float64(a.pageState().scroll.Y-homeY)) > 1 {
+	if math.Abs(float64(a.pageState().scroll.Y()-homeY)) > 1 {
 		t.Fatal("returning to Home changed its scroll position")
 	}
 	if err := tt.Click(shelf.Tracks[8].Name); err != nil {
@@ -299,9 +311,12 @@ func TestSongShelfCarouselNavigation(t *testing.T) {
 func TestSongShelfCarouselResize(t *testing.T) {
 	a := songShelfApp()
 	shelf := &a.songShelves.shelves[0]
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		ui.Column(c).Fill().Children(func() { a.songShelf(c.Key(shelf), shelf, true) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			a.songShelf(shelf, func() bool { return true })
+		})
 	}, 1200, 500)
 	tt.Frame()
 	if err := tt.Click("下一组歌曲：" + shelf.Title); err != nil {
@@ -309,7 +324,7 @@ func TestSongShelfCarouselResize(t *testing.T) {
 	}
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	tt.SetSize(900, 500)
+	tt.Resize(900, 500)
 	tt.Frame()
 	if a.pl.Current() != nil || a.route.page != pageHome {
 		t.Fatal("resizing the shelf started playback or changed the page")
@@ -326,11 +341,12 @@ func TestSongShelfCarouselResize(t *testing.T) {
 func TestSongShelfCarouselInput(t *testing.T) {
 	a := songShelfApp()
 	shelf := &a.songShelves.shelves[0]
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		ui.Column(c).Fill().Children(func() {
-			a.songShelf(c.Key(shelf), shelf, true)
-			ui.ButtonBase(c.Key("outside")).Label("货架外按钮").Height(32)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			a.songShelf(shelf, func() bool { return true })
+			ui.ButtonBase().Key("outside").Label("货架外按钮").Style(s.Height(32))
 		})
 	}, 1200, 500)
 	tt.Frame()
@@ -338,11 +354,11 @@ func TestSongShelfCarouselInput(t *testing.T) {
 	if !ok {
 		t.Fatal("cannot target the first song for the touchpad gesture")
 	}
-	tt.Scroll(r.X+r.W/2, r.Y+r.H/2, 60, 0)
+	tt.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 60, 0)
 	if a.shelfPagers[shelf].page != 1 {
 		t.Fatal("horizontal scrolling did not page the hovered shelf")
 	}
-	tt.Scroll(r.X+r.W/2, r.Y+r.H/2, 100, 0)
+	tt.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 100, 0)
 	if a.shelfPagers[shelf].page != 1 {
 		t.Fatal("one touchpad gesture skipped multiple pages")
 	}
@@ -373,9 +389,12 @@ func TestSongShelfCarouselFocusRetention(t *testing.T) {
 			a := songShelfApp()
 			shelf := &a.songShelves.shelves[0]
 			shelf.Tracks = shelf.Tracks[:count]
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				a.pal = paletteFor(c.Theme())
-				ui.Column(c).Fill().Children(func() { a.songShelf(c.Key(shelf), shelf, true) })
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					a.songShelf(shelf, func() bool { return true })
+				})
 			}, 1200, 500)
 			tt.Frame()
 			if count == 9 {
@@ -442,16 +461,17 @@ func TestSongShelfLikeAndMenu(t *testing.T) {
 	var copied string
 	copyText = func(text string) error { copied = text; return nil }
 	defer func() { likeSong, copyText = realLike, realCopy }()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		ui.Column(c).Fill().Children(func() { a.songShelfRow(c, shelf, 0, true) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { a.songShelfRow(shelf, 0, func() bool { return true }) })
 	}, 400, 200)
 	tt.Frame()
 	row, ok := tt.Find(shelf.Tracks[0].Name)
 	if !ok {
 		t.Fatal("shelf song missing")
 	}
-	tt.Move(row.X+12, row.Y+12)
+	tt.MoveTo(ui.Point{X: row.X + 12, Y: row.Y + 12})
 	tt.Advance(rowHoverRevealDelay + 10*time.Millisecond)
 	if err := tt.Click("喜欢"); err != nil {
 		t.Fatal(err)
@@ -481,7 +501,7 @@ func TestSongShelfFrames(t *testing.T) {
 		for _, dark := range []bool{false, true} {
 			for _, detail := range []bool{false, true} {
 				a := songShelfApp()
-				colors := []ui.Color{radixGreen(false, 9), radixAmber(false, 9), radixSage(true, 9), radixRed(false, 9)}
+				colors := []s.Color{radixGreen(false, 9), radixAmber(false, 9), radixSage(true, 9), radixRed(false, 9)}
 				for i := range a.songShelves.shelves[0].Tracks {
 					tr := &a.songShelves.shelves[0].Tracks[i]
 					tr.Album.PicURL = fmt.Sprintf("shelf-cover-%d", i)
@@ -496,7 +516,7 @@ func TestSongShelfFrames(t *testing.T) {
 				} else {
 					a.songShelves.shelves[0].Tracks = a.songShelves.shelves[0].Tracks[:9]
 				}
-				tt := ui.NewTester(a.view, width, 900)
+				tt := ui.NewTester(a.view, float32(width), 900)
 				tt.SetDark(dark)
 				tt.Advance(time.Second)
 				tt.Frame()
@@ -524,7 +544,7 @@ func TestSongShelfFrames(t *testing.T) {
 					tt.Advance(250 * time.Millisecond)
 					tt.Frame()
 					save(fmt.Sprintf("song-shelves-%d-dark-%t-tail.png", width, dark))
-					tt.Scroll(float32(width-100), 600, 0, 520)
+					tt.Scroll(ui.Point{X: float32(width - 100), Y: 600}, 0, 520)
 					tt.Advance(time.Second)
 					tt.Frame()
 					save(fmt.Sprintf("song-shelves-%d-dark-%t-scrolled.png", width, dark))
@@ -623,29 +643,29 @@ func TestSongShelfPagerScroll(t *testing.T) {
 	var pager songShelfPager
 	pager.layout(30, 6)
 	at := time.Unix(1700000000, 0)
-	if pager.scroll(ui.InputEvent{Kind: ui.InputScroll, DX: 10, DY: 80, Precise: true, Time: at}) || pager.start() != 0 {
+	if pager.scroll(ui.ScrollEvent{DX: 10, DY: 80, Precise: true}, at) || pager.start() != 0 {
 		t.Fatal("vertical scrolling was consumed or paged the shelf")
 	}
-	if pager.scroll(ui.InputEvent{Kind: ui.InputScroll, DX: 80, Mods: ui.Cmd, Precise: true, Time: at}) || pager.start() != 0 {
+	if pager.scroll(ui.ScrollEvent{DX: 80, Mods: ui.Cmd, Precise: true}, at) || pager.start() != 0 {
 		t.Fatal("a modified scrolling gesture paged the shelf")
 	}
 	for _, dx := range []float32{24, 24, 100, 100} {
-		if !pager.scroll(ui.InputEvent{Kind: ui.InputScroll, DX: dx, Precise: true, Time: at}) {
+		if !pager.scroll(ui.ScrollEvent{DX: dx, Precise: true}, at) {
 			t.Fatal("the horizontal gesture was not handled")
 		}
 	}
 	if pager.start() != 6 {
 		t.Fatal("one horizontal gesture skipped multiple pages")
 	}
-	pager.scroll(ui.InputEvent{Kind: ui.InputScroll, DX: 400, Precise: true, Momentum: true, Time: at.Add(time.Second)})
+	pager.scroll(ui.ScrollEvent{DX: 400, Precise: true, Momentum: true}, at.Add(time.Second))
 	if pager.start() != 6 {
 		t.Fatal("touchpad momentum advanced another page")
 	}
-	pager.scroll(ui.InputEvent{Kind: ui.InputScroll, DX: 60, Precise: true, Time: at.Add(2 * time.Second)})
+	pager.scroll(ui.ScrollEvent{DX: 60, Precise: true}, at.Add(2*time.Second))
 	if pager.start() != 12 {
 		t.Fatal("a new horizontal gesture did not advance")
 	}
-	pager.scroll(ui.InputEvent{Kind: ui.InputScroll, DX: -60, Precise: true, Time: at.Add(2 * time.Second)})
+	pager.scroll(ui.ScrollEvent{DX: -60, Precise: true}, at.Add(2*time.Second))
 	if pager.start() != 6 {
 		t.Fatal("reversing the gesture did not return to the previous page")
 	}

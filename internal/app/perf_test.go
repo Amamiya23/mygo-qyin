@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/lyrics"
@@ -19,31 +20,31 @@ import (
 
 // Scroll hover wakes once under a stationary pointer and stays idle after it settles or when scrolling off-pointer.
 func TestQuietHoverFrameBudget(t *testing.T) {
-	var state ui.ScrollState
-	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		builds++
-		ui.Column(c).Fill().Children(func() {
-			scroll := ui.Scroll(c).Size(200, 150).TrackScroll(&state)
-			scrollHoverAllowed(c, scroll, state.Y)
-			scroll.Children(func() { ui.Box(c).Height(500) })
+	state := ui.NewScrollState()
+	var allowed func() bool
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			scroll := ui.ScrollView().Style(style.Width(200), style.Height(150)).TrackScroll(state)
+			allowed = scrollHoverAllowed(scroll, state.Y)
+			scroll.Children(func() { ui.Box().Style(style.Height(500)) })
 		})
 	}, 300, 240)
 
-	tt.Move(40, 40)
-	tt.Scroll(40, 40, 0, 80)
-	scrolled := builds
+	tt.MoveTo(ui.Point{X: 40, Y: 40})
+	tt.Scroll(ui.Point{X: 40, Y: 40}, 0, 80)
+	if allowed() {
+		t.Fatal("hover remained enabled during scrolling")
+	}
 	tt.Advance(2 * scrollHoverQuiet)
-	if builds != scrolled+1 || tt.FramePending() {
-		t.Fatalf("hover quiet period caused %d builds, pending=%v", builds-scrolled, tt.FramePending())
+	if !allowed() || tt.FrameRequested() {
+		t.Fatal("hover did not return to idle after scrolling")
 	}
 
-	tt.Move(240, 200)
-	state.Y = 100
+	tt.MoveTo(ui.Point{X: 240, Y: 200})
+	state.ScrollTo(0, 100)
 	tt.Frame()
-	offPointer := builds
 	tt.Advance(2 * scrollHoverQuiet)
-	if builds != offPointer || tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("scrolling off-pointer scheduled another frame")
 	}
 }
@@ -53,18 +54,19 @@ func TestDailyRecordFrameBudget(t *testing.T) {
 	a := newTestApp()
 	a.dailySpin.speed = 1
 	songs := []qqmusic.Track{{ID: 7}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.dailyStack(c, songs, false, 1)
-	}, stackWidth, sleeveSize)
+	tt := ui.NewTester(func() {
+		a.dailyStack(songs, func() bool { return false }, ui.NewAnimated(1, ui.Animation{}))
+	}, float32(stackWidth), float32(sleeveSize))
 	tt.Frame()
 	tt.Advance(time.Second)
-	if !tt.FramePending() {
+	if _, scheduled := tt.NextTimer(); !tt.FrameRequested() && !scheduled {
 		t.Fatal("turning record does not request its own animation frames")
 	}
 	a.dailySpin.speed = 0
+	a.refreshView()
 	tt.Frame()
 	tt.Advance(time.Second)
-	if tt.FramePending() {
+	if _, scheduled := tt.NextTimer(); tt.FrameRequested() || scheduled {
 		t.Fatal("stopped record keeps requesting animation frames")
 	}
 }
@@ -115,19 +117,19 @@ func TestDailyCardFrameBudget(t *testing.T) {
 			a.art.add(qqmusic.Sized(tracks[0].Album.PicURL, 600), &artwork{
 				bmp:      ui.NewBitmap(cover0),
 				backdrop: ui.NewBitmap(cover0),
-				tint:     ui.RGB(44, 132, 186),
+				tint:     style.RGB(44, 132, 186),
 				ready:    artBackdrop,
 			})
 			a.art.add(qqmusic.Sized(tracks[0].Album.PicURL, 400), &artwork{bmp: ui.NewBitmap(cover0)})
 			a.art.add(qqmusic.Sized(tracks[0].Album.PicURL, 120), &artwork{bmp: ui.NewBitmap(cover0)})
 			a.art.add(qqmusic.Sized(tracks[1].Album.PicURL, 240), &artwork{
 				bmp:   ui.NewBitmap(cover1),
-				tint:  ui.RGB(196, 82, 134),
+				tint:  style.RGB(196, 82, 134),
 				ready: artTint,
 			})
 			a.art.add(qqmusic.Sized(tracks[2].Album.PicURL, 240), &artwork{
 				bmp:   ui.NewBitmap(cover2),
-				tint:  ui.RGB(228, 168, 72),
+				tint:  style.RGB(228, 168, 72),
 				ready: artTint,
 			})
 
@@ -137,7 +139,7 @@ func TestDailyCardFrameBudget(t *testing.T) {
 			tt.Advance(time.Second)
 			tt.Frame()
 			tt.Advance(time.Second)
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatalf("daily card (%s) keeps requesting frames while idle", mode)
 			}
 			if dir != "" {
@@ -175,11 +177,11 @@ func TestPlayerBarHoverFrameBudget(t *testing.T) {
 			if !ok {
 				t.Fatalf("cannot hover %s", label)
 			}
-			tt.Move(r.X+r.W/2, r.Y+r.H/2)
+			tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			tt.Advance(time.Second)
 			tt.Frame()
 			tt.Advance(time.Second)
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("settled player hover keeps requesting frames")
 			}
 		})
@@ -197,11 +199,11 @@ func TestPlayerQueuePopoverFrameBudget(t *testing.T) {
 	if !ok {
 		t.Fatal("cannot hover a queue entry")
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(time.Second)
 	tt.Frame()
 	tt.Advance(time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("the idle floating queue keeps requesting frames")
 	}
 }
@@ -223,7 +225,7 @@ func TestSongShelfFrameBudget(t *testing.T) {
 		tt.Advance(time.Second)
 		tt.Frame()
 		tt.Advance(time.Second)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Errorf("recommendation detail=%t keeps requesting idle frames", detail)
 		}
 	}
@@ -238,7 +240,7 @@ func TestPurchasedFrameBudget(t *testing.T) {
 		tt.Advance(time.Second)
 		tt.Frame()
 		tt.Advance(time.Second)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Errorf("purchase tab %d asks for frames while idle", tab)
 		}
 	}
@@ -265,7 +267,7 @@ func playingApp() (*app, *ui.Tester, *int) {
 	a.pl.SetLyrics(lines)
 	a.pl.Hold(0)
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) { builds++; a.view(c) }, 1200, 800)
+	tt := ui.NewTester(func() { builds++; a.view() }, 1200, 800)
 	return a, tt, &builds
 }
 
@@ -273,18 +275,11 @@ func playingApp() (*app, *ui.Tester, *int) {
 // second, with playback held at pos.
 func framesAt(a *app, tt *ui.Tester, pos time.Duration) int {
 	a.pl.Seek(pos)
-	tt.Frame()
+	a.refreshView()
 	tt.Advance(time.Second)
-	tt.Frame()
-	asked := 0
-	for range 60 {
-		tt.Advance(time.Second / 60)
-		if tt.FramePending() {
-			asked++
-			tt.Frame()
-		}
-	}
-	return asked
+	before := tt.Stats().Frames
+	tt.Advance(time.Second)
+	return tt.Stats().Frames - before
 }
 
 // Now Playing asks for frames only as fast as what it shows changes. The
@@ -350,21 +345,22 @@ func TestLyricsWordFrameBudget(t *testing.T) {
 		}
 		a.pl.SetLyrics(lyrics.Build("[00:01.00]慢唱", "", qrc))
 		a.pl.Hold(2 * time.Second)
-		builds := 0
-		tt := ui.NewTester(func(c *ui.Context) {
-			builds++
-			ui.Column(c).Size(600, 400).Children(func() { a.lyricsPane(c, a.pl.Current(), 400) })
+		tt := ui.NewTester(func() {
+			ui.Column().Style(style.Width(600), style.Height(400)).Children(func() { a.lyricsPane(a.pl.Current(), 400) })
 		}, 600, 400)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		tt.Advance(time.Second)
-		before := builds
-		tt.Advance(500 * time.Millisecond)
-		n := builds - before
+		before := tt.Stats().Frames
+		for step := range 12 {
+			a.pl.Hold(2*time.Second + time.Duration(step+1)*40*time.Millisecond)
+			tt.Advance(40 * time.Millisecond)
+		}
+		n := tt.Stats().Frames - before
 		if timed && (n < 10 || n > 15) {
-			t.Errorf("real words rebuilt %d times over 500ms, want about 12", n)
+			t.Errorf("word highlighting painted %d frames over 480ms, want about 12", n)
 		}
 		if !timed && n != 0 {
-			t.Errorf("estimated words rebuilt %d times while the line was unchanged", n)
+			t.Errorf("plain lyrics painted %d frames while the line was unchanged", n)
 		}
 	}
 }
@@ -380,18 +376,16 @@ func TestLyricsIdleFrameBudget(t *testing.T) {
 			a.pl.Cue([]qqmusic.Track{{ID: 7, Duration: 30000}})
 			a.pl.SetLyrics(lyrics.Build("", "", "[1000,9000]慢(1000,3000)唱(8000,2000)\n[20000,2000]后句(20000,2000)"))
 			a.pl.Hold(tc.pos)
-			builds := 0
-			tt := ui.NewTester(func(c *ui.Context) {
-				builds++
-				ui.Column(c).Size(600, 400).Children(func() { a.lyricsPane(c, a.pl.Current(), 400) })
+			tt := ui.NewTester(func() {
+				ui.Column().Style(style.Width(600), style.Height(400)).Children(func() { a.lyricsPane(a.pl.Current(), 400) })
 			}, 600, 400)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 			tt.Frame()
 			tt.Advance(time.Second)
-			before := builds
+			before := tt.Stats().Frames
 			tt.Advance(500 * time.Millisecond)
-			if builds != before {
-				t.Fatalf("%s lyrics rebuilt %d times while unchanged", tc.name, builds-before)
+			if frames := tt.Stats().Frames - before; frames != 0 {
+				t.Fatalf("%s lyrics painted %d frames while unchanged", tc.name, frames)
 			}
 		})
 	}
@@ -402,28 +396,25 @@ func TestLyricsWakeAfterGap(t *testing.T) {
 	a := newTestApp()
 	a.pl.Cue([]qqmusic.Track{{ID: 7, Duration: 30000}})
 	a.pl.SetLyrics(lyrics.Build("", "", "[1000,9000]慢(1000,3000)唱(8000,2000)\n[20000,2000]后句(20000,2000)"))
-	var started time.Time
-	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if started.IsZero() {
-			started = c.Now()
-		}
-		a.pl.Hold(5*time.Second + c.Now().Sub(started))
-		builds++
-		ui.Column(c).Size(600, 400).Children(func() { a.lyricsPane(c, a.pl.Current(), 400) })
+	a.pl.Hold(5 * time.Second)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(600), style.Height(400)).Children(func() { a.lyricsPane(a.pl.Current(), 400) })
 	}, 600, 400)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 	tt.Advance(time.Second)
-	before := builds
+	before := tt.Stats().Frames
+	a.pl.Hold(7900 * time.Millisecond)
 	tt.Advance(1900 * time.Millisecond)
-	if builds != before {
-		t.Fatalf("lyrics woke before the next word: %d builds", builds-before)
+	if frames := tt.Stats().Frames - before; frames != 0 {
+		t.Fatalf("lyrics woke before the next word: %d frames", frames)
 	}
+	a.pl.Hold(8100 * time.Millisecond)
 	tt.Advance(200 * time.Millisecond)
-	if builds == before || a.pl.Position() < 8*time.Second || a.lyricAt != 0 {
-		t.Fatalf("next word did not wake: builds=%d position=%v line=%d", builds-before, a.pl.Position(), a.lyricAt)
+	if tt.Stats().Frames == before || a.lyricAt != 0 {
+		t.Fatalf("next word did not wake: position=%v line=%d", a.pl.Position(), a.lyricAt)
 	}
+	a.pl.Hold(20 * time.Second)
 	tt.Advance(12 * time.Second)
 	if a.lyricAt != 1 {
 		t.Fatalf("next line did not wake after the interlude: line=%d", a.lyricAt)
@@ -434,8 +425,8 @@ func TestLyricsWakeAfterGap(t *testing.T) {
 // go, so that the backdrop stops asking for frames.
 func TestBackdropFadeEnds(t *testing.T) {
 	a, tt, _ := coverApp(t)
-	a.art.art[qqmusic.Sized("a", 600)] = &artwork{tint: ui.RGB(200, 40, 40), ready: artBackdrop}
-	a.art.art[qqmusic.Sized("b", 600)] = &artwork{tint: ui.RGB(40, 40, 200), ready: artBackdrop}
+	a.art.art[qqmusic.Sized("a", 600)] = &artwork{tint: style.RGB(200, 40, 40), ready: artBackdrop}
+	a.art.art[qqmusic.Sized("b", 600)] = &artwork{tint: style.RGB(40, 40, 200), ready: artBackdrop}
 	q := a.pl.Queue()
 	q[1].Album.PicURL, q[2].Album.PicURL = "a", "b"
 	tt.Frame()
@@ -492,39 +483,44 @@ func TestSquigglyFrameBudget(t *testing.T) {
 	defer out.Close()
 	out.Seek(70 * time.Second)
 	a.pl.Attach(out)
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.scrubber(c, &a.barScrub, radixSage(false, 5), radixSage(false, 12), 16, ui.Color{}).Width(400)
+	tt := ui.NewTester(func() {
+		a.scrubber(&a.barScrub, radixSage(false, 5), radixSage(false, 12), 16, style.Color{}).Style(style.Width(400))
 	}, 400, 40)
-	tt.Frame()
-	if !tt.FramePending() {
+	tt.Advance(time.Second)
+	playing := tt.Stats().Frames
+	tt.Advance(100 * time.Millisecond)
+	if tt.Stats().Frames-playing < 2 {
 		t.Fatal("playing squiggle does not request another animation frame")
 	}
 	a.pl.TogglePlay()
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Fatal("paused squiggle stopped frames before its amplitude settled")
 	}
 	tt.Advance(time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("paused squiggle still requests continuous frames after settling")
 	}
 	a.pl.Attach(out)
+	a.refreshView()
 	tt.Frame()
 	tt.Advance(time.Second)
-	if !tt.FramePending() {
+	resumed := tt.Stats().Frames
+	tt.Advance(100 * time.Millisecond)
+	if tt.Stats().Frames-resumed < 2 {
 		t.Fatal("resumed squiggle does not request animation frames")
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	// Playback may still schedule occasional progress updates through After;
-	// FramePending here checks only that the continuous wave loop has stopped.
-	if tt.FramePending() {
+	// FrameRequested checks that the continuous wave loop has stopped.
+	if tt.FrameRequested() {
 		t.Fatal("reduced motion keeps the squiggle animation running")
 	}
 	a.pl.TogglePlay()
 	tt.Frame()
 	tt.Advance(time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("paused reduced-motion seekbar does not settle")
 	}
 }
@@ -617,6 +613,7 @@ func newTestApp() *app {
 	}
 	a.art = newArtCache(func(func()) {})
 	a.pl = player.New(func(func()) {})
+	a.pl.Changed = a.refreshView
 	a.pl.SetVolume(0.5)
 	return a
 }

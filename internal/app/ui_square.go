@@ -1,9 +1,9 @@
 package app
 
 import (
-	"fmt"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -51,7 +51,7 @@ type squareState struct {
 	tagsLoading bool
 	tagsErr     string
 	tagsOpen    bool
-	tagsTrigger ui.Handle
+	tagsTrigger ui.Element
 
 	activeID   int64
 	activeName string
@@ -73,23 +73,17 @@ type squareState struct {
 	scrolls map[squareTabKey]*ui.ScrollState
 }
 
-func (a *app) squareEntry(c *ui.Context) {
+func (a *app) squareEntry() {
 	p := a.pal
-	b := ui.ButtonBase(c.Key("open-square")).Height(30).Padding(0, 6, 0, 10).Gap(3).Radius(6).
-		AlignItems(ui.Center).FocusRing(false).Label("歌单广场")
-	fg, bg := p.muted, ui.Transparent
-	if b.Hovered() || b.FocusVisible() {
-		fg, bg = p.text, p.hover
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond})).
-		TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
+	b := ui.ButtonBase().Key("open-square").Style(style.Height(30), style.Padding(0, 6, 0, 10), style.Gap(3), style.Radius(6), style.Align(style.Center)).FocusRing(false).Label("歌单广场")
+	styleSquareButton(b, style.Transparent, p.muted, p.hover, p.text, false)
 	b.Children(func() {
-		ui.Text(c, "歌单广场").FontSize(12.5).FontWeight(500).SingleLine()
-		ui.Icon(c, iconForward).Size(13, 13)
+		ui.Text("歌单广场").Style(style.FontSize(12.5), style.FontWeight(500), style.SingleLine(true))
+		ui.Icon(iconForward).Style(style.Width(13), style.Height(13))
 	})
-	if b.Clicked() {
+	b.OnClick(a.action(func() {
 		a.open(route{page: pageSquare})
-	}
+	}))
 }
 
 func (a *app) ensureSquareInit() {
@@ -117,7 +111,7 @@ func (a *app) squareScrollState() *ui.ScrollState {
 	key := squareTabKey{id: a.square.activeID, ai: a.square.activeAI}
 	st := a.square.scrolls[key]
 	if st == nil {
-		st = &ui.ScrollState{}
+		st = ui.NewScrollState()
 		a.square.scrolls[key] = st
 	}
 	return st
@@ -432,310 +426,334 @@ func (a *app) squareTabMatches(tab qqmusic.SquareTab) bool {
 	return a.square.activeID > 0 && a.square.titleID == tab.ID
 }
 
-func (a *app) squarePage(c *ui.Context) {
+func (a *app) squarePage() {
 	a.ensureSquareInit()
-	top, bottom := a.insets(c)
-	s := a.pageShimmer(c)
-
-	ui.Scroll(c.Key("square")).TrackScroll(a.squareScrollState()).Grow(1).
-		Padding(top+pageGap, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).
-		Children(func() {
-			a.startMark(c)
-			defer a.endMark(c)
-
-			a.heading(c, "歌单广场", "")
-			a.squareTabBar(c, s)
-
-			switch {
-			case a.square.activeID == squareTabEditorialID:
-				a.squareEditorialContent(c, s)
-			case a.square.activeID <= 0:
-				a.squareRecommendContent(c, s)
-			default:
-				a.squareCategoryContent(c, s)
-			}
+	top, bottom := a.insets()
+	s := a.pageShimmer()
+	ui.DynamicOn(func() squareTabKey {
+		a.viewRevision()
+		return squareTabKey{id: a.square.activeID, ai: a.square.activeAI}
+	}, func(key squareTabKey) {
+		scroll := a.squareScrollState()
+		a.setPageScroll(scroll)
+		ui.ScrollView().Key(key).TrackScroll(scroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
+			a.heading("歌单广场", "")
+			a.squareTabBar(s)
+			ui.Dynamic(func() {
+				a.viewRevision()
+				switch {
+				case key.id == squareTabEditorialID:
+					a.squareEditorialContent(s)
+				case key.id <= 0:
+					a.squareRecommendContent(s)
+				default:
+					a.squareCategoryContent(s)
+				}
+			})
 		})
+	})
 }
 
-func (a *app) squareTabBar(c *ui.Context, s shimmer) {
-	subTags := []qqmusic.CategoryTag(nil)
-	if a.square.activeID > 0 {
-		subTags = a.squareSubTags(a.square.titleID)
-	}
-	barMarginBottom := float32(20)
-	if len(subTags) > 0 {
-		barMarginBottom = 10
-	}
-
-	ui.Row(c.Key("tabs-row")).AlignItems(ui.Start).Gap(10).Margin(0, 0, barMarginBottom, 0).Children(func() {
-		ui.Row(c.Key("tabs")).Grow(1).Shrink(1).MinWidth(0).Wrap().Gap(6).Children(func() {
-			tabs := a.squareDisplayTabs()
-			matchedTab := false
-			for _, tab := range tabs {
-				selected := a.squareTabMatches(tab)
-				if selected {
-					matchedTab = true
+func (a *app) squareTabBar(s shimmer) {
+	ui.Row().Key("tabs-row").Style(style.Align(style.Start), style.Gap(10), style.Margin(func() style.Edges {
+		a.viewRevision()
+		if a.square.activeID > 0 && len(a.squareSubTags(a.square.titleID)) > 0 {
+			return style.Pad(0, 0, 10, 0)
+		}
+		return style.Pad(0, 0, 20, 0)
+	})).Children(func() {
+		ui.Row().Key("tabs").Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Wrap(true), style.Gap(6)).Children(func() {
+			ui.Dynamic(func() {
+				a.viewRevision()
+				tabs := a.squareDisplayTabs()
+				matchedTab := false
+				for _, tab := range tabs {
+					selected := a.squareTabMatches(tab)
+					if selected {
+						matchedTab = true
+					}
+					a.squareTabPill(tab.Name, selected).Key(tab.ID).OnClick(a.action(func() {
+						if tab.ID == squareTabRecommendID || tab.ID == squareTabEditorialID {
+							a.selectSquareCategory(tab.ID, tab.ID, tab.Name, false)
+						} else {
+							a.selectSquareCategory(tab.ID, tab.ID, tab.Name, tab.IsAI())
+						}
+					}))
 				}
-				if a.squareTabPill(c.Key(tab.ID), tab.Name, selected).Clicked() {
-					if tab.ID == squareTabRecommendID || tab.ID == squareTabEditorialID {
-						a.selectSquareCategory(tab.ID, tab.ID, tab.Name, false)
-					} else {
-						a.selectSquareCategory(tab.ID, tab.ID, tab.Name, tab.IsAI())
+				if a.square.tabsLoading && len(a.square.tabs) == 0 {
+					for _, w := range []float32{64, 54, 54, 54} {
+						s.bone(15).Style(style.Width(w), style.Height(30))
 					}
 				}
-			}
-			if a.square.tabsLoading && len(a.square.tabs) == 0 {
-				for i, w := range []float32{64, 54, 54, 54} {
-					s.bone(c.Key(fmt.Sprintf("bone:%d", i)), 15).Size(w, 30)
-				}
-			}
-			if a.square.activeID > 0 && !matchedTab {
-				label := a.squareActiveTitleLabel()
-				if label != "" {
-					if a.squareTabPill(c.Key("custom-tab"), label, true).Clicked() {
-						a.selectSquareCategory(a.square.titleID, a.square.titleID, label, a.square.activeAI)
+				if a.square.activeID > 0 && !matchedTab {
+					label := a.squareActiveTitleLabel()
+					if label != "" {
+						a.squareTabPill(label, true).Key(a.square.titleID).OnClick(a.action(func() {
+							a.selectSquareCategory(a.square.titleID, a.square.titleID, label, a.square.activeAI)
+						}))
 					}
 				}
-			}
+			})
 		})
-		a.squareAllTagsButton(c, s)
+		a.squareAllTagsButton(s)
 	})
 
-	if len(subTags) > 0 {
-		ui.Row(c.Key("sub-tags")).Wrap().Gap(6).Margin(0, 0, 18, 0).Children(func() {
+	ui.Dynamic(func() {
+		a.viewRevision()
+		subTags := a.squareSubTags(a.square.titleID)
+		if a.square.activeID <= 0 || len(subTags) == 0 {
+			return
+		}
+		ui.Row().Key("sub-tags").Style(style.Wrap(true), style.Gap(6), style.Margin(0, 0, 18, 0)).Children(func() {
 			for _, ch := range subTags {
 				selected := ch.ID == a.square.activeID
-				if a.squareSubChip(c.Key(ch.ID), ch.Name, selected).Clicked() {
+				a.squareSubChip(ch.Name, selected).Key(ch.ID).OnClick(a.action(func() {
 					ai := a.square.activeAI || ch.IsAI()
 					a.selectSquareCategory(ch.ID, a.square.titleID, ch.Name, ai)
-				}
+				}))
 			}
 		})
-	}
+	})
 }
 
-func (a *app) squareTabPill(c *ui.Context, label string, selected bool) ui.Element {
+func (a *app) squareTabPill(label string, selected bool) ui.Element {
 	p := a.pal
-	b := ui.ButtonBase(c).Height(30).PaddingX(13).Radius(999).AlignItems(ui.Center).
+	b := ui.ButtonBase().Style(style.Height(30), style.Padding(0, 13, 0, 13), style.Radius(999), style.Align(style.Center)).
 		FocusRing(false).Label(label)
-	bg, fg, weight := ui.Transparent, p.muted, 500
+	bg, fg, weight := style.Transparent, p.muted, 500
 	if selected {
 		bg, fg, weight = radixGreen(p.dark, 3), radixGreen(p.dark, 11), 600
-	} else if b.Hovered() || b.FocusVisible() {
-		bg, fg = p.hover, p.text
 	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond})).
-		TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
+	styleSquareButton(b, bg, fg, p.hover, p.text, selected)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(13).FontWeight(weight).SingleLine()
+		ui.Text(label).Style(style.FontSize(13), style.FontWeight(style.Weight(weight)), style.SingleLine(true))
 	})
 	return b
 }
 
-func (a *app) squareSubChip(c *ui.Context, label string, selected bool) ui.Element {
+func (a *app) squareSubChip(label string, selected bool) ui.Element {
 	p := a.pal
-	b := ui.ButtonBase(c).Height(26).PaddingX(11).Radius(999).AlignItems(ui.Center).
+	b := ui.ButtonBase().Style(style.Height(26), style.Padding(0, 11, 0, 11), style.Radius(999), style.Align(style.Center)).
 		FocusRing(false).Label(label)
-	bg, fg, weight := ui.Transparent, p.muted, 500
+	bg, fg, weight := style.Transparent, p.muted, 500
 	if selected {
 		bg, fg, weight = p.hover.Over(p.bg), p.text, 600
-	} else if b.Hovered() || b.FocusVisible() {
-		bg, fg = p.hover, p.text
 	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond})).
-		TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
+	styleSquareButton(b, bg, fg, p.hover, p.text, selected)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(weight).SingleLine()
+		ui.Text(label).Style(style.FontSize(12), style.FontWeight(style.Weight(weight)), style.SingleLine(true))
 	})
 	return b
 }
 
-func (a *app) squareAllTagsButton(c *ui.Context, s shimmer) {
+func (a *app) squareAllTagsButton(s shimmer) {
+	c := ui.Current()
 	p := a.pal
-	b := ui.ButtonBase(c.Key("all-tags-button")).Bind(&a.square.tagsTrigger).
-		Height(30).Padding(0, 10, 0, 11).Shrink(0).Gap(5).Radius(999).
-		AlignItems(ui.Center).FocusRing(false).Label("全部分类")
-	bg, fg := ui.Transparent, p.muted
-	if a.square.tagsOpen {
-		bg, fg = p.press.Over(p.bg), p.text
-	} else if b.Hovered() || b.FocusVisible() {
-		bg, fg = p.hover, p.text
+	b := ui.ButtonBase().Key("all-tags-button").Ref(&a.square.tagsTrigger).
+		Style(style.Height(30), style.Padding(0, 10, 0, 11), style.NoShrink(true), style.Gap(5), style.Radius(999), style.Align(style.Center)).FocusRing(false).Label("全部分类")
+	open := ui.NewSignal(a.square.tagsOpen)
+	ui.Watch(open.Get, func(value, _ bool) { a.square.tagsOpen = value })
+	bg := func(fallback style.Color) func() style.Color {
+		return func() style.Color {
+			if open.Get() {
+				return p.press.Over(p.bg)
+			}
+			return fallback
+		}
 	}
-	b.Border(0.5, p.hairline).
-		Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond})).
-		TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
-	angle := float32(0)
-	if a.square.tagsOpen {
-		angle = 180
-	}
+	b.Style(style.BorderWidth(0.5), style.BorderColor(p.hairline), style.Background(bg(style.Transparent)),
+		style.TextColor(func() style.Color {
+			if open.Get() {
+				return p.text
+			}
+			return p.muted
+		}),
+		style.Dynamic(func() style.Attr {
+			hover := style.Of(style.Background(bg(p.hover)()), style.TextColor(p.text))
+			return style.Of(style.Hover(hover), style.FocusVisible(hover))
+		}),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true}),
+	)
 	b.Children(func() {
-		ui.Icon(c, iconGrid).Size(13, 13)
-		ui.Text(c, "全部分类").FontSize(12.5).FontWeight(500).SingleLine()
-		ui.Icon(c, iconDown).Size(11, 11).Rotate(b.AnimateTo("arrow", angle, ui.Animation{Duration: 140 * time.Millisecond}))
+		ui.Icon(iconGrid).Style(style.Width(13), style.Height(13))
+		ui.Text("全部分类").Style(style.FontSize(12.5), style.FontWeight(500), style.SingleLine(true))
+		ui.Icon(iconDown).Style(style.Width(11), style.Height(11), style.Rotate(func() float32 {
+			if open.Get() {
+				return 180
+			}
+			return 0
+		}), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Pose: true}))
 	})
-	if b.Clicked() {
-		a.square.tagsOpen = !a.square.tagsOpen
-		if a.square.tagsOpen {
+	b.OnClick(func() {
+		show := !open.Peek()
+		if show {
 			a.loadSquareAllTags()
 		}
-	}
+		open.Set(show)
+	})
 
-	w, h := c.Size()
-	inner := w - sidebarWidth - 2*pagePad
-	panelW := min(float32(580), max(float32(340), inner))
-	panelH := min(float32(430), max(float32(220), h-220))
 	pop := popoverColors(p.dark)
-	panel := ui.PopoverBase(c.Key("square-tags-popover"), b, &a.square.tagsOpen, func(panel ui.Element) {
-		panel.AttachTo(b, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(8, 0, 0, 0).
-			Width(panelW).MaxHeight(panelH).Radius(14).Background(pop.fill).
-			Border(0.5, pop.edge).Shadow(0, 14, 36, -8, p.cardShade).
-			TextColor(p.text).Label("全部分类列表").
+	ui.PopoverBase(b, open, func(panel ui.Element) {
+		panel.Key("square-tags-popover").Style(style.Width(func() style.Length {
+			inner := c.Size().Get().Width - sidebarWidth - 2*pagePad
+			return style.Px(min(float32(580), max(340, inner)))
+		}), style.MaxHeight(func() style.Length {
+			return style.Px(min(float32(430), max(220, c.Size().Get().Height-220)))
+		}), style.Radius(14), style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
+			style.Shadow(style.BoxShadow{Y: 14, Blur: 36, Spread: -8, Color: p.cardShade}), style.TextColor(p.text)).Label("全部分类列表").
 			Focusable().FocusRing(false).AutoFocus()
 
-		if a.square.tagsLoading && len(a.square.groups) == 0 {
-			ui.Column(c).Padding(18, 20).Gap(12).Children(func() {
-				for i := range 4 {
-					ui.Row(c.Key(i)).Gap(12).AlignItems(ui.Center).Children(func() {
-						s.text(c, 12, 1.3).Width(36)
-						s.bone(c, 13).Height(26).Grow(1)
-					})
-				}
-			})
-			return
-		}
-		if a.square.tagsErr != "" && len(a.square.groups) == 0 {
-			ui.Column(c).Padding(24).Center().Gap(10).Children(func() {
-				ui.Text(c, a.square.tagsErr).FontSize(12.5).TextColor(p.muted)
-				if ui.Button(c.Key("retry-tags"), "重试").Clicked() {
-					a.loadSquareAllTags()
-				}
-			})
-			return
-		}
-
-		ui.Scroll(c.Key("tags-scroll")).Grow(1).Padding(16, 20).Children(func() {
-			for gi, g := range a.square.groups {
-				if gi > 0 {
-					ui.Box(c).Height(0.5).Margin(10, 0).Background(p.hairline)
-				}
-				ui.Row(c.Key(gi)).AlignItems(ui.Start).Gap(12).Children(func() {
-					ui.Text(c, g.Name).Width(44).Padding(4, 0).FontSize(12).FontWeight(600).TextColor(p.muted).SingleLine()
-					ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Wrap().Gap(6).Children(func() {
-						for _, tag := range g.Tags {
-							selected := a.square.activeID > 0 && (a.square.titleID == tag.ID || a.square.activeID == tag.ID)
-							if a.squareAllTagChip(c.Key(fmt.Sprintf("%d:%d", gi, tag.ID)), tag.Name, selected).Clicked() {
-								a.selectSquareCategory(tag.ID, tag.ID, tag.Name, tag.IsAI())
-							}
-						}
-					})
+		ui.Dynamic(func() {
+			a.viewRevision()
+			if a.square.tagsLoading && len(a.square.groups) == 0 {
+				ui.Column().Style(style.Padding(18, 20), style.Gap(12)).Children(func() {
+					for i := range 4 {
+						ui.Row().Key(i).Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+							s.text(12, 1.3).Style(style.Width(36))
+							s.bone(13).Style(style.Height(26), style.Grow(1))
+						})
+					}
 				})
+				return
 			}
+			if a.square.tagsErr != "" && len(a.square.groups) == 0 {
+				ui.Column().Style(style.Padding(24), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+					ui.Text(a.square.tagsErr).Style(style.FontSize(12.5), style.TextColor(p.muted))
+					ui.Button("重试").Key("retry-tags").OnClick(a.action(a.loadSquareAllTags))
+				})
+				return
+			}
+
+			ui.ScrollView().Key("tags-scroll").Style(style.Grow(1), style.Padding(16, 20)).Children(func() {
+				for gi, g := range a.square.groups {
+					if gi > 0 {
+						ui.Box().Style(style.Height(0.5), style.Margin(10, 0), style.Background(p.hairline))
+					}
+					ui.Row().Key(gi).Style(style.Align(style.Start), style.Gap(12)).Children(func() {
+						ui.Text(g.Name).Style(style.Width(44), style.Padding(4, 0), style.FontSize(12), style.FontWeight(600), style.TextColor(p.muted), style.SingleLine(true))
+						ui.Row().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Wrap(true), style.Gap(6)).Children(func() {
+							for _, tag := range g.Tags {
+								selected := a.square.activeID > 0 && (a.square.titleID == tag.ID || a.square.activeID == tag.ID)
+								a.squareAllTagChip(tag.Name, selected).Key(tag.ID).OnClick(a.action(func() {
+									open.Set(false)
+									a.selectSquareCategory(tag.ID, tag.ID, tag.Name, tag.IsAI())
+								}))
+							}
+						})
+					})
+				}
+			})
 		})
-	})
-	if panel.Dismissed() && !panel.PressedOutside() {
-		a.square.tagsTrigger.Focus(c)
-	}
+	}, ui.Placement{Side: ui.SideBottom, Align: style.End, Offset: 8})
 }
 
-func (a *app) squareAllTagChip(c *ui.Context, label string, selected bool) ui.Element {
+func (a *app) squareAllTagChip(label string, selected bool) ui.Element {
 	p := a.pal
-	b := ui.ButtonBase(c).Height(26).PaddingX(10).Radius(999).AlignItems(ui.Center).
+	b := ui.ButtonBase().Style(style.Height(26), style.Padding(0, 10, 0, 10), style.Radius(999), style.Align(style.Center)).
 		FocusRing(false).Label(label)
-	bg, fg, weight := ui.Transparent, p.text, 450
+	bg, fg, weight := style.Transparent, p.text, 450
 	if selected {
 		bg, fg, weight = radixGreen(p.dark, 3), radixGreen(p.dark, 11), 600
-	} else if b.Hovered() || b.FocusVisible() {
-		bg = p.hover
 	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond})).
-		TextColor(fg)
+	styleSquareButton(b, bg, fg, p.hover, p.text, selected)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(weight).SingleLine()
+		ui.Text(label).Style(style.FontSize(12.5), style.FontWeight(style.Weight(weight)), style.SingleLine(true))
 	})
 	return b
 }
 
-func (a *app) squareEditorialContent(c *ui.Context, s shimmer) {
-	cols := a.columns(c, 168)
+func styleSquareButton(b ui.Element, bg, fg, hover, hoverText style.Color, selected bool) {
+	b.Style(style.Background(bg), style.TextColor(fg),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true}))
+	if !selected {
+		b.Style(style.Hover(style.Background(hover), style.TextColor(hoverText)),
+			style.FocusVisible(style.Background(hover), style.TextColor(hoverText)))
+	}
+}
+
+func (a *app) squareEditorialContent(s shimmer) {
+	cols := a.columns(168)
 	if len(a.square.feedHead) == 0 {
 		if a.square.feedPage.loading {
-			a.playlistCardsSkeleton(c.Key("head-skeleton"), s, cols*2, 168, false)
+			a.playlistCardsSkeleton(s, cols*2, 168, false)
 			return
 		}
 		if a.square.feedPage.err != "" {
-			a.squareError(c, a.square.feedPage.err, a.loadMoreSquareFeed)
+			a.squareError(a.square.feedPage.err, a.loadMoreSquareFeed)
 			return
 		}
 		if a.square.feedPage.loaded {
-			a.empty(c, "暂无歌单")
+			a.empty("暂无歌单")
 		}
 		return
 	}
 
-	ui.Grid(c.Key("head-grid")).Columns(cols).GapX(20).GapY(28).Children(func() {
+	ui.Box().Key("head-grid").Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 		for i := range a.square.feedHead {
-			a.playlistCard(c.Key(a.square.feedHead[i].ID), &a.square.feedHead[i])
+			a.playlistCard(&a.square.feedHead[i])
 		}
 	})
 }
 
-func (a *app) squareRecommendContent(c *ui.Context, s shimmer) {
-	cols := a.columns(c, 168)
+func (a *app) squareRecommendContent(s shimmer) {
+	cols := a.columns(168)
 	if len(a.square.feedItems) == 0 {
 		if a.square.feedPage.loading {
-			a.playlistCardsSkeleton(c.Key("feed-skeleton"), s, cols*2, 168, false)
+			a.playlistCardsSkeleton(s, cols*2, 168, false)
 			return
 		}
 		if a.square.feedPage.err != "" {
-			a.squareError(c, a.square.feedPage.err, a.loadMoreSquareFeed)
+			a.squareError(a.square.feedPage.err, a.loadMoreSquareFeed)
 			return
 		}
 		if a.square.feedPage.loaded {
-			a.empty(c, "暂无歌单")
+			a.empty("暂无歌单")
 		}
 		return
 	}
 
-	ui.Grid(c.Key("feed-grid")).Columns(cols).GapX(20).GapY(28).Children(func() {
+	ui.Box().Key("feed-grid").Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 		for i := range a.square.feedItems {
-			a.playlistCard(c.Key(a.square.feedItems[i].ID), &a.square.feedItems[i])
+			a.playlistCard(&a.square.feedItems[i])
 		}
 	})
-	a.pageFoot(c, &a.square.feedPage, a.loadMoreSquareFeed)
+	a.pageFoot(&a.square.feedPage, a.loadMoreSquareFeed)
 }
 
-func (a *app) squareCategoryContent(c *ui.Context, s shimmer) {
+func (a *app) squareCategoryContent(s shimmer) {
 	key := squareTabKey{id: a.square.activeID, ai: a.square.activeAI}
 	cat := a.square.cats[key]
-	cols := a.columns(c, 168)
+	cols := a.columns(168)
 	if cat == nil || (len(cat.items) == 0 && cat.page.loading) {
-		a.playlistCardsSkeleton(c.Key("cat-skeleton"), s, cols*2, 168, false)
+		a.playlistCardsSkeleton(s, cols*2, 168, false)
 		return
 	}
 	if len(cat.items) == 0 {
 		if cat.page.err != "" {
-			a.squareError(c, cat.page.err, func() { a.loadMoreSquareCategory(key) })
+			a.squareError(cat.page.err, func() { a.loadMoreSquareCategory(key) })
 			return
 		}
 		if cat.page.loaded {
-			a.empty(c, "暂无歌单")
+			a.empty("暂无歌单")
 		}
 		return
 	}
 
-	ui.Grid(c.Key("cat-grid")).Columns(cols).GapX(20).GapY(28).Children(func() {
+	ui.Box().Key("cat-grid").Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 		for i := range cat.items {
-			a.playlistCard(c.Key(cat.items[i].ID), &cat.items[i])
+			a.playlistCard(&cat.items[i])
 		}
 	})
-	a.pageFoot(c, &cat.page, func() { a.loadMoreSquareCategory(key) })
+	a.pageFoot(&cat.page, func() { a.loadMoreSquareCategory(key) })
 }
 
-func (a *app) squareError(c *ui.Context, msg string, retry func()) {
-	ui.Column(c).Padding(64, 0).Center().Gap(12).Children(func() {
-		ui.Text(c, msg).FontSize(13).TextColor(a.pal.muted)
-		if retry != nil && ui.Button(c.Key("retry"), "重试").Clicked() {
-			retry()
+func (a *app) squareError(msg string, retry func()) {
+	ui.Column().Style(style.Padding(64, 0), style.Align(style.Center), style.Justify(style.Center), style.Gap(12)).Children(func() {
+		ui.Text(msg).Style(style.FontSize(13), style.TextColor(a.pal.muted))
+		if retry != nil {
+			ui.Button("重试").Key("retry").OnClick(a.action(func() {
+				retry()
+			}))
 		}
 	})
 }

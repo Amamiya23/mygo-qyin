@@ -75,10 +75,11 @@ func TestAccountRestoreRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 		} else {
+			tt.Key(0, ui.KeyDown)
 			tt.Key(0, ui.KeyEnter)
 			tt.Frame()
 		}
-		if !a.accountRestore.loading || a.accountOpen || a.login.open {
+		if !a.accountRestore.loading || a.accountMenuOpen().Peek() || a.login.open {
 			t.Fatal("retry did not start account recovery or opened a QR dialog")
 		}
 		gen := a.accountRestore.gen
@@ -95,13 +96,14 @@ func TestAccountRestoreRetry(t *testing.T) {
 		if a.accountRestore.gen != gen || len(asked) != 0 {
 			t.Fatal("a second click started a duplicate recovery")
 		}
-		a.accountOpen = false
+		a.accountMenuOpen().Set(false)
 		if !a.acceptAccountRestore(gen, r.profile, r.err) {
 			t.Fatal("active recovery result was discarded")
 		}
 		if attempt == 0 && (!a.accountRestore.failed || a.profile != nil) {
 			t.Fatal("failed retry lost the recovery state")
 		}
+		a.refreshView()
 		tt.Frame()
 	}
 	if a.profile != profile || a.accountRestore.failed || a.accountRestore.loading || a.login.open {
@@ -338,7 +340,7 @@ func TestAccountRestoreFrames(t *testing.T) {
 			case "rescan":
 				a.setAccountRestoreError(&qqmusic.SessionError{Stage: "unusable"})
 			}
-			a.accountOpen = true
+			a.accountMenuOpen().Set(true)
 			tt := ui.NewTester(a.view, 1000, 700)
 			tt.SetDark(dark)
 			tt.Advance(time.Second)
@@ -407,6 +409,7 @@ func TestLoginQRRefreshAfterFetchFailure(t *testing.T) {
 	if a.acceptLoginQR(first, "", nil, failure) || a.login.err == "" || a.login.key != "" || a.login.code != nil {
 		t.Fatal("failed fetch left a ready QR")
 	}
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click("刷新二维码"); err != nil {
 		t.Fatal(err)
@@ -448,6 +451,7 @@ func TestLoginSwitchesToWechatAndRefreshes(t *testing.T) {
 		t.Fatal("old QQ result replaced WeChat login")
 	}
 	a.acceptLoginQR(5, "", nil, errors.New("offline"))
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click("刷新二维码"); err != nil {
 		t.Fatal(err)

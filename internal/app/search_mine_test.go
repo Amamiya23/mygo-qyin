@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -75,9 +76,10 @@ func TestSearchMine(t *testing.T) {
 	}}
 	a.searchFor(route{page: pageSearch, query: "mygo", kind: qqmusic.SearchSongs})
 	// The page alone: the sidebar's section of the same name would take the click.
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		ui.Column(c).Fill().Children(func() { a.content(c) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { a.content() })
 	}, 1200, 800)
 	tt.Frame()
 
@@ -93,6 +95,7 @@ func TestSearchMine(t *testing.T) {
 		{ID: 4, Name: "迷星叫", Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}}, Duration: 200000},
 	}}
 	a.loadSearch(a.route, true)
+	a.refreshView()
 	tt.Frame()
 	if len(asked) > 0 {
 		t.Error("a loaded playlist was asked for again")
@@ -321,7 +324,7 @@ func TestSuggestionRequestCancellation(t *testing.T) {
 			case "escape":
 				tt.Key(0, ui.KeyEscape)
 			case "blur":
-				tt.ClickAt(1100, 650)
+				tt.ClickAt(ui.Point{X: 1100, Y: 650})
 			case "submit":
 				tt.Key(0, ui.KeyEnter)
 			case "clear":
@@ -395,6 +398,7 @@ func TestSuggestionMIDIdentity(t *testing.T) {
 	if len(a.suggestions.items) != 2 || a.suggestions.items[0].key == a.suggestions.items[1].key {
 		t.Fatal("suggestions share an identity")
 	}
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click("单曲：春日影"); err != nil {
 		t.Fatal(err)

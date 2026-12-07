@@ -4,108 +4,96 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"lilt/internal/qqmusic"
 )
 
 const trackRowHeight = 54
 
-// listScrollState keeps the list's row anchor and its animated offset together
-// when a page is hidden or the listener switches between collection tabs.
+// listScrollState preserves the virtual row anchor when a page is revisited.
 type listScrollState struct {
-	ui.ListState
-	scroll   ui.ScrollState
-	locating int64
-	target   float32
+	scroll       *ui.ScrollState
+	headerHeight float32
+	visible      func() (int, int)
+	bounds       func() ui.Rect
+	scrollTo     func(int, s.Alignment, ...ui.Animation)
 }
 
-func (a *app) locateTrackButton(c *ui.Context, state *listScrollState, current *qqmusic.Track, currentIndex int, currentTop, scrollY float32, measured bool) {
-	// Visible asks for another build when layout changes the visible rows.
-	// Geometry below also excludes rows covered by the floating page bars.
-	state.Visible()
-	bounds := state.Bounds(c)
-	if current == nil || !measured || bounds.H == 0 {
-		state.locating = 0
-		return
+func (state *listScrollState) scrollState() *ui.ScrollState {
+	if state.scroll == nil {
+		state.scroll = ui.NewScrollState()
 	}
-	top, bottom := a.insets(c)
-	viewTop, viewBottom := bounds.Y+top, bounds.Y+bounds.H-bottom
-	target := scrollY + currentTop - (viewTop+viewBottom-trackRowHeight)/2
-	if state.locating != 0 {
-		if state.locating != current.ID || !state.scroll.Scrolling() {
-			state.locating = 0
-		} else if delta := target - state.target; delta < -1 || delta > 1 {
-			// Unvisited rows initially use estimated heights. As the glide
-			// measures them, keep its destination on the actual song.
-			state.target = target
-			state.scroll.ScrollTo(0, target, ui.Smooth)
-		}
-	}
-	if currentTop+trackRowHeight > viewTop && currentTop < viewBottom {
-		return
-	}
+	return state.scroll
+}
 
-	p := a.pal
-	up := currentTop+trackRowHeight <= viewTop
-	tip := "定位当前歌曲"
-	if up {
-		tip = "定位上方的当前歌曲"
-	} else if currentTop >= viewBottom {
-		tip = "定位下方的当前歌曲"
+func (state *listScrollState) Visible() (int, int) {
+	if state.visible == nil {
+		return 0, 0
 	}
-	motion := ui.Animation{Duration: 140 * time.Millisecond}
-	in := &ui.Motion{Y: 6, Scale: 0.92}
+	return state.visible()
+}
 
-	shadow := radixInk.Alpha(0.10)
-	bg := radixSage(false, 1).Alpha(0.86)
-	border := radixSage(false, 6).Alpha(0.85)
-	if p.dark {
-		shadow = radixBlack(5)
-		bg = radixSage(true, 2).Alpha(0.86)
-		border = radixSage(true, 6).Alpha(0.85)
+func (state *listScrollState) Bounds() ui.Rect {
+	if state.bounds == nil {
+		return ui.Rect{}
 	}
+	return state.bounds()
+}
 
-	b := ui.ButtonBase(c.Key("locate-track")).Absolute().Right(20).Bottom(bottom+20).
-		Size(36, 36).Radius(999).Center().FocusRing(false).
-		Label("定位当前歌曲").Tooltip(tip).
-		TextColor(radixGreen(p.dark, 11)).
-		Material(glass.Blur{Radius: 14}).
-		Shadow(0, 4, 14, -2, shadow).
-		Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: in, Exit: in})
-	if b.Pressed() {
-		if p.dark {
-			bg = radixGreen(true, 4).Alpha(0.94)
-		} else {
-			bg = radixGreen(false, 3).Alpha(0.94)
+func (a *app) locateTrackButton(state *listScrollState, index int, header ui.Reader[float32], current ui.Reader[ui.Element], scrollTo func(int, s.Alignment, ...ui.Animation)) {
+	c := ui.Current()
+	rowTop := func() float32 {
+		scrollY := state.scroll.Y()
+		if row := current.Get(); row.Valid() {
+			return row.LayoutBounds().Y
 		}
-		border = radixGreen(p.dark, 7).Alpha(0.85)
-	} else if b.Hovered() || b.FocusVisible() {
-		if p.dark {
-			bg = radixGreen(true, 3).Alpha(0.90)
-		} else {
-			bg = radixGreen(false, 2).Alpha(0.94)
+		top, _ := pageInsets(c)
+		return top + header.Get() + float32(index)*trackRowHeight - scrollY
+	}
+	ui.DynamicOn(func() int {
+		top, bottom := pageInsets(c)
+		height := c.Size().Get().Height
+		h := header.Get()
+		if h == 0 || height == 0 {
+			return 0
 		}
-		border = radixGreen(p.dark, 6).Alpha(0.85)
-	}
-	fill := b.AnimateColor("bg", bg, motion)
-	b.Draw(func(p *ui.Painter, r ui.Rect) { p.Fill(r, fill, r.H/2) })
-	b.Border(1, b.AnimateColor("border", border, motion))
-	pose := ui.Pose{}
-	if b.Pressed() {
-		pose.Scale = 0.94
-	}
-	b.AnimatePose(pose, ui.Snappy)
-	b.Children(func() { ui.Icon(c, iconLocate).Size(16, 16) })
-	if b.Clicked() {
-		if c.Preferences().ReduceMotion {
-			// No glide will measure the intervening rows: ask the virtual
-			// list to measure and place the destination directly.
-			state.ScrollTo(currentIndex+1, ui.Center)
-			state.locating = 0
+		y := rowTop()
+		if y+trackRowHeight <= top {
+			return -1
+		}
+		if y >= height-bottom {
+			return 1
+		}
+		return 0
+	}, func(direction int) {
+		if direction == 0 {
 			return
 		}
-		state.locating, state.target = current.ID, target
-		state.scroll.ScrollTo(0, target, ui.Smooth)
-	}
+		tip := "定位下方的当前歌曲"
+		if direction < 0 {
+			tip = "定位上方的当前歌曲"
+		}
+		dark := a.pal.dark
+		shadow, bg := radixInk.Alpha(0.10), radixSage(false, 1).Alpha(0.86)
+		if dark {
+			shadow, bg = radixBlack(5), radixSage(true, 2).Alpha(0.86)
+		}
+		_, bottom := a.insets()
+		in := s.Transform{Y: 6, Scale: 0.92}
+		hover := s.Of(s.Background(radixGreen(dark, 2).Alpha(0.94)), s.BorderColor(radixGreen(dark, 6).Alpha(0.85)))
+		button := ui.ButtonBase().Key("locate-track").Style(
+			s.Position(s.Absolute), s.Right(20), s.Bottom(bottom+20), s.Width(36), s.Height(36),
+			s.Radius(999), s.Align(s.Center), s.Justify(s.Center), s.TextColor(radixGreen(dark, 11)),
+			s.Background(bg), s.BorderWidth(1), s.BorderColor(radixSage(dark, 6).Alpha(0.85)),
+			s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Spread: -2, Color: shadow}),
+			s.Hover(hover), s.FocusVisible(hover),
+			s.Pressed(s.Background(radixGreen(dark, 4).Alpha(0.94)), s.BorderColor(radixGreen(dark, 7).Alpha(0.85)), s.Scale(0.94)),
+			s.Enter(s.Pose(in)), s.Exit(s.Pose(in)),
+			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Pose: true})).
+			FocusRing(false).Label("定位当前歌曲").Tooltip(tip).Material(glass.Blur{Radius: 14})
+		button.Children(func() { ui.Icon(iconLocate).Style(s.Width(16), s.Height(16)) })
+		button.OnClick(func() {
+			scrollTo(index+1, s.Center, ui.Smooth)
+		})
+	})
 }

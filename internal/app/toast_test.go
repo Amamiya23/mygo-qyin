@@ -42,7 +42,7 @@ func TestToastAvoidsPlayerBarAndTransition(t *testing.T) {
 	a.pl.PlaybackFade = func() bool { return false }
 	a.pl.Attach(out)
 
-	tt := ui.NewTester(a.view, wide, height)
+	tt := ui.NewTester(a.view, float32(wide), float32(height))
 	if err := tt.RightClick("推荐歌曲"); err != nil {
 		t.Fatal(err)
 	}
@@ -71,10 +71,11 @@ func TestToastAvoidsPlayerBarAndTransition(t *testing.T) {
 
 	checkMainPlacement(playNext, wide)
 
-	tt.SetSize(narrow, height)
+	tt.Resize(narrow, height)
 	checkMainPlacement(playNext, narrow)
 
 	a.toast = added
+	a.refreshView()
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	latest := checkMainPlacement(added, narrow)
@@ -94,9 +95,9 @@ func TestToastAvoidsPlayerBarAndTransition(t *testing.T) {
 		t.Fatal("progress bar missing")
 	}
 	y := slider.Y + slider.H/2
-	tt.Press(slider.X+slider.W*0.25, y)
-	tt.Move(slider.X+slider.W*0.6, y)
-	tt.Release(slider.X+slider.W*0.6, y)
+	tt.Press(ui.Point{X: slider.X + slider.W*0.25, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: slider.X + slider.W*0.6, Y: y})
+	tt.Release(ui.Point{X: slider.X + slider.W*0.6, Y: y})
 	if pos := a.pl.Position(); pos < 110*time.Second || pos > 130*time.Second {
 		t.Errorf("dragging the progress bar with a toast showing seeked to %v, want about 2m", pos)
 	}
@@ -104,6 +105,7 @@ func TestToastAvoidsPlayerBarAndTransition(t *testing.T) {
 	// Opening Now Playing starts moving the toast toward the window center
 	// immediately, without waiting for Now Playing's transition to settle.
 	a.nowPlaying, a.npPane = true, paneQueue
+	a.refreshView()
 	tt.Frame()
 	tt.Advance(80 * time.Millisecond)
 	mid := toastBounds(t, tt, added)
@@ -120,7 +122,7 @@ func TestToastAvoidsPlayerBarAndTransition(t *testing.T) {
 	}
 
 	// Move pointer away and let the toast expire normally.
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	tt.Advance(5 * time.Second)
 	if _, ok := tt.AccessByRole(ui.RoleStatus, added); ok {
 		t.Error("toast did not expire after moving to Now Playing")
@@ -145,6 +147,7 @@ func TestToastAvoidsStageAndWallBars(t *testing.T) {
 			tr := a.pl.Current()
 			a.comments = commentState{track: tr.ID, loaded: true}
 			a.nowPlaying, a.npPane = true, tc.pane
+			a.refreshView()
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 			tt.Advance(time.Second)
 
@@ -184,11 +187,12 @@ func TestToastAvoidsStageAndWallBars(t *testing.T) {
 				t.Errorf("toast shifted horizontally from %.1f to %.1f when cover loaded", before.X, after.X)
 			}
 
-			tt.SetSize(880, 580)
+			tt.Resize(880, 580)
 			checkClear()
 
 			// Switching to queue returns the toast to the bottom of the window.
 			a.npPane = paneQueue
+			a.refreshView()
 			tt.Frame()
 			q := toastBounds(t, tt, message)
 			if q.Y+q.H <= after.Y+after.H && q.Y+q.H < 500 {
@@ -203,12 +207,14 @@ func TestLongToastStaysWithinWindow(t *testing.T) {
 	const width, height = 880, 600
 	a, tt, _ := playingApp()
 	a.nowPlaying, a.npPane = true, paneStage
-	tt.SetSize(width, height)
+	a.refreshView()
+	tt.Resize(width, height)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Advance(time.Second)
 
 	longMsg := "已接上你上次听的《" + strings.Repeat("很长的歌名", 20) + "》，按空格键继续"
 	a.toast = longMsg
+	a.refreshView()
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 

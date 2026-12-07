@@ -18,6 +18,7 @@ import (
 func TestStageStyleMenu(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying, a.npPane = true, paneStage
+	a.refreshView()
 	a.pl.Seek(2 * time.Second)
 	tt.Frame()
 	tt.Advance(time.Second) // the tabs enter after the cover
@@ -52,6 +53,7 @@ func TestStageSparksMenu(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying, a.npPane = true, paneStage
 	a.settings.StageStyle = "tilt"
+	a.refreshView()
 	tt.Frame()
 	tt.Advance(time.Second)
 	for _, want := range []bool{true, false} {
@@ -75,6 +77,7 @@ func TestStageSparksMenu(t *testing.T) {
 func TestStageStyleMenuKeyboard(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying, a.npPane = true, paneStage
+	a.refreshView()
 	tt.Frame()
 	tt.Advance(time.Second)
 	playing := a.pl.Playing()
@@ -107,6 +110,7 @@ func TestStageStyleMenuDismissal(t *testing.T) {
 			a, tt, _ := playingApp()
 			a.nowPlaying, a.npPane = true, paneStage
 			a.settings.StageStyle, a.settings.StageSparks = "tilt", true
+			a.refreshView()
 			tt.Frame()
 			tt.Advance(time.Second)
 			playing := a.pl.Playing()
@@ -124,7 +128,7 @@ func TestStageStyleMenuDismissal(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "outside":
-				tt.ClickAt(10, 400)
+				tt.ClickAt(ui.Point{X: 10, Y: 400})
 			}
 			tt.Frame()
 			if a.stageStyleOpen || !a.nowPlaying || a.npPane != paneStage || a.pl.Playing() != playing || a.settings.StageStyle != "tilt" || !a.settings.StageSparks {
@@ -221,9 +225,9 @@ func TestStageStyleMenuFrames(t *testing.T) {
 				a.comments = commentState{track: tr.ID, loaded: true, total: 12345678}
 			}
 			a.nowPlaying, a.npPane = true, paneStage
-			tt := ui.NewTester(a.view, scene.w, scene.h)
+			tt := ui.NewTester(a.view, float32(scene.w), float32(scene.h))
 			tt.SetDark(scene.dark)
-			tt.Move(float32(scene.w)/2, float32(scene.h)/2)
+			tt.MoveTo(ui.Point{X: float32(scene.w) / 2, Y: float32(scene.h) / 2})
 			tt.Advance(time.Second)
 			tt.Frame()
 			if err := tt.Click("律动效果"); err != nil {
@@ -234,7 +238,7 @@ func TestStageStyleMenuFrames(t *testing.T) {
 				if !ok {
 					t.Fatal("cannot target the hovered effect")
 				}
-				tt.Move(r.X+r.W/2, r.Y+r.H/2)
+				tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			}
 			tt.Advance(200 * time.Millisecond)
 			tt.Frame()

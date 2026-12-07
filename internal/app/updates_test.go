@@ -49,14 +49,16 @@ func TestUpdateSidebarLifecycle(t *testing.T) {
 			return nil
 		},
 	}
+	a.refreshView()
 	tt.Frame()
 	button := descriptionBox(t, tt, "新版本")
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("available update requests continuous frames")
 	}
 	x, y := button.X+button.W/2, button.Y+button.H/2
-	tt.Move(x, y)
-	tt.Advance(449 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: x, Y: y})
+	// MoveTo and Advance each end with a 16 ms frame.
+	tt.Advance(417 * time.Millisecond)
 	if _, found := tt.Find("更新说明"); found {
 		t.Fatal("notes opened before 450 ms")
 	}
@@ -69,19 +71,19 @@ func TestUpdateSidebarLifecycle(t *testing.T) {
 	if card.Y < button.Y {
 		gap = (card.Y + card.H + button.Y) / 2
 	}
-	tt.Move(x, gap)
+	tt.MoveTo(ui.Point{X: x, Y: gap})
 	tt.Advance(100 * time.Millisecond)
-	tt.Move(card.X+18, card.Y+18)
+	tt.MoveTo(ui.Point{X: card.X + 18, Y: card.Y + 18})
 	tt.Advance(time.Second)
 	descriptionBox(t, tt, "更新说明")
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(time.Second)
 	if _, found := tt.Find("更新说明"); found {
 		t.Fatal("Escape did not keep the notes closed")
 	}
-	tt.Move(850, 420)
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: 850, Y: 420})
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Advance(updateHoverDelay)
 	descriptionBox(t, tt, "更新说明")
 	if err := tt.Click("新版本"); err != nil {
@@ -95,25 +97,25 @@ func TestUpdateSidebarLifecycle(t *testing.T) {
 	}
 	runUpdatePost(t, posted)
 	tt.Frame()
-	if !tt.HasText("42%") || a.update.downloaded != 42 || a.update.total != 100 || !tt.FramePending() {
+	if !tt.HasText("42%") || a.update.downloaded != 42 || a.update.total != 100 || !tt.FrameRequested() {
 		t.Fatal("download progress was not published or animated")
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
-	if tt.FramePending() || !tt.HasText("42%") {
+	if tt.FrameRequested() || !tt.HasText("42%") {
 		t.Fatal("reduced motion did not keep progress visible without animation")
 	}
 	finishDownload <- struct{}{}
 	runUpdatePost(t, posted)
 	tt.Frame()
 	descriptionBox(t, tt, "安装中")
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("reduced motion did not stop the animation during installation")
 	}
 	finishInstall <- struct{}{}
 	runUpdatePost(t, posted)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("ready update requests continuous frames")
 	}
 	relaunch, relaunched := updaterRelaunch, false

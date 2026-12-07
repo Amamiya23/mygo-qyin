@@ -3,6 +3,7 @@ package app
 import (
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,53 +27,56 @@ func (a *app) npFromRect(w, h float32) ui.Rect {
 	return ui.Rect{X: sidebarWidth + 21, Y: h - (playerBarHeight+48)/2, W: 48, H: 48}
 }
 
-// npMorph moves the cover from the bar to its place as the card opens,
-// and back to the bar as it closes.
-func (a *app) npMorph(c *ui.Context, e ui.Element) ui.Element {
-	if a.npT >= 1 || a.npStill {
-		return e
-	}
-	b := e.LayoutBounds()
-	if b.W <= 0 {
-		c.AnimationFrame()
-		return e.Opacity(0)
-	}
-	w, h := c.Size()
-	from := a.npFromRect(w, h)
-	k := 1 - a.npT
-	s := 1 + (from.W/b.W-1)*k
-	return e.TransformOrigin(0, 0).Scale(s, s).Translate((from.X-b.X)*k, (from.Y-b.Y)*k)
+// npMorph moves the cover from the bar to its place as the card opens.
+func (a *app) npMorph(e ui.Element) ui.Element {
+	c := ui.Current()
+	size := e.Size()
+	return e.Style(
+		ui.LiveOpacity(func() float32 { return b2f(size.Get().Width > 0) }),
+		style.Origin(0, 0),
+		style.Pose(func() style.Transform {
+			k := 1 - a.npProgress()
+			if c.Preferences().ReduceMotion || k <= 0 || size.Get().Width <= 0 {
+				return style.Transform{}
+			}
+			b := e.LayoutBounds()
+			w := c.Size().Get()
+			from := a.npFromRect(w.Width, w.Height)
+			return style.Transform{
+				Scale: lerp(1, from.W/b.W, k), X: (from.X - b.X) * k, Y: (from.Y - b.Y) * k,
+				OriginX: style.Frac(0), OriginY: style.Frac(0),
+			}
+		}),
+	)
 }
 
-// npBreathe blends the cover's resting scale into its flight, so even a
-// paused cover meets the bar's cover at its full size.
-func (a *app) npBreathe(e ui.Element, scale float32) {
-	if a.npT < 1 && !a.npStill {
-		s := lerp(1, scale, clamp01(a.npT))
-		e.Scale(s, s)
-		return
-	}
-	e.AnimatePose(ui.Pose{Scale: scale}, ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.25}})
+// npBreathe blends the cover's resting scale into its flight.
+func (a *app) npBreathe(e ui.Element, scale func() float32) {
+	breath := ui.Spring(scale, ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.25})
+	e.Style(style.Scale(func() float32 { return lerp(1, breath.Get(), a.npProgress()) }))
 }
 
 // npRadius keeps the scaled cover's corners round as it meets the bar.
 func (a *app) npRadius(c *ui.Context, r, size float32) float32 {
-	if a.npT >= 1 || a.npStill {
+	t := a.npProgress()
+	if t >= 1 || c.Preferences().ReduceMotion {
 		return r
 	}
-	w, h := c.Size()
-	k := 1 - clamp01(a.npT)
-	s := 1 + (a.npFromRect(w, h).W/size-1)*k
+	w := c.Size().Get()
+	k := 1 - t
+	s := lerp(1, a.npFromRect(w.Width, w.Height).W/size, k)
 	return min(lerp(r, npFromRadius, k)/s, size/2)
 }
 
-// npRise brings controls in after the cover, in order, and reverses that
-// order as the card closes.
+// npRise brings controls in after the cover, in order.
 func (a *app) npRise(e ui.Element, n int) ui.Element {
-	if a.npT >= 1 || a.npStill {
-		return e
-	}
+	c := ui.Current()
 	from := 0.3 + 0.07*float32(n)
-	k := smoothstep(from, from+0.4, a.npT)
-	return e.Opacity(k).Translate(0, 24*(1-k))
+	progress := ui.NewMemo(func() float32 {
+		if c.Preferences().ReduceMotion {
+			return 1
+		}
+		return smoothstep(from, from+0.4, a.npProgress())
+	})
+	return e.Style(ui.LiveOpacity(progress.Get), style.Y(func() float32 { return 24 * (1 - progress.Get()) }))
 }

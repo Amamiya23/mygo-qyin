@@ -1,6 +1,6 @@
 package app
 
-import "github.com/egoist/mygo/ui"
+import s "github.com/egoist/mygo/style"
 
 // Radix Colors, MIT © WorkOS. The neutral and accent scales share the
 // documented roles: 1–2 backgrounds, 3–5 controls, 6–8 borders, 9–10 solid
@@ -22,15 +22,15 @@ var (
 
 	// Black and white are the opaque endpoints of Radix's overlay scales;
 	// they also provide fixed contrast for media and QR codes.
-	radixInk   = ui.Hex("#000000")
-	radixPaper = ui.Hex("#ffffff")
+	radixInk   = s.Hex("#000000")
+	radixPaper = s.Hex("#ffffff")
 
 	// Step 9 colors used by decorative celebration particles.
-	radixPink9   = ui.Hex("#d6409f")
-	radixOrange9 = ui.Hex("#f76b15")
-	radixPurple9 = ui.Hex("#8e4ec6")
-	radixCyan9   = ui.Hex("#00a2c7")
-	radixBlue9   = ui.Hex("#0090ff")
+	radixPink9   = s.Hex("#d6409f")
+	radixOrange9 = s.Hex("#f76b15")
+	radixPurple9 = s.Hex("#8e4ec6")
+	radixCyan9   = s.Hex("#00a2c7")
+	radixBlue9   = s.Hex("#0090ff")
 
 	// Soft text colors for lyrics over the desktop, from the dark scales.
 	radixBlueDark12 = "#c2e6ff"
@@ -38,40 +38,40 @@ var (
 	radixPinkDark12 = "#fdd1ea"
 )
 
-func radixGray(dark bool, step int) ui.Color {
+func radixGray(dark bool, step int) s.Color {
 	if dark {
-		return ui.Hex(radixGrayDark[step-1])
+		return s.Hex(radixGrayDark[step-1])
 	}
-	return ui.Hex(radixGrayLight[step-1])
+	return s.Hex(radixGrayLight[step-1])
 }
 
-func radixSage(dark bool, step int) ui.Color {
+func radixSage(dark bool, step int) s.Color {
 	if dark {
-		return ui.Hex(radixSageDark[step-1])
+		return s.Hex(radixSageDark[step-1])
 	}
-	return ui.Hex(radixSageLight[step-1])
+	return s.Hex(radixSageLight[step-1])
 }
 
-func radixGreen(dark bool, step int) ui.Color {
+func radixGreen(dark bool, step int) s.Color {
 	if dark {
-		return ui.Hex(radixGreenDark[step-1])
+		return s.Hex(radixGreenDark[step-1])
 	}
-	return ui.Hex(radixGreenLight[step-1])
+	return s.Hex(radixGreenLight[step-1])
 }
 
-func radixRed(dark bool, step int) ui.Color {
+func radixRed(dark bool, step int) s.Color {
 	if dark {
-		return ui.Hex(radixRedDark[step-1])
+		return s.Hex(radixRedDark[step-1])
 	}
-	return ui.Hex(radixRedLight[step-1])
+	return s.Hex(radixRedLight[step-1])
 }
 
-func radixAmber(dark bool, step int) ui.Color {
+func radixAmber(dark bool, step int) s.Color {
 	if dark {
-		return ui.Hex(radixAmberDark[step-1])
+		return s.Hex(radixAmberDark[step-1])
 	}
-	return ui.Hex(radixAmberLight[step-1])
+	return s.Hex(radixAmberLight[step-1])
 }
 
-func radixBlack(step int) ui.Color { return radixInk.Alpha(radixAlpha[step-1]) }
-func radixWhite(step int) ui.Color { return radixPaper.Alpha(radixAlpha[step-1]) }
+func radixBlack(step int) s.Color { return radixInk.Alpha(radixAlpha[step-1]) }
+func radixWhite(step int) s.Color { return radixPaper.Alpha(radixAlpha[step-1]) }

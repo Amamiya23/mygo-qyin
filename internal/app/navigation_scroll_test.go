@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -45,10 +46,10 @@ func TestNavigationRestoresScroll(t *testing.T) {
 			a.open(route{page: page})
 			tt := ui.NewTester(a.view, 1200, 800)
 			tt.Frame()
-			tt.Scroll(1000, 550, 0, 600)
+			tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 600)
 			tt.Frame()
 			card, cardAt := visibleNavigationItem(t, tt, cards)
-			if !a.underTop {
+			if !a.topEdge() {
 				t.Fatal("grid did not scroll")
 			}
 			if err := tt.Click(card); err != nil {
@@ -59,10 +60,10 @@ func TestNavigationRestoresScroll(t *testing.T) {
 				t.Fatalf("card did not open a playlist: %+v", a.route)
 			}
 			playlistRoute := a.route
-			tt.Scroll(1000, 550, 0, 700)
+			tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 700)
 			tt.Frame()
 			song, songAt := visibleNavigationItem(t, tt, songs)
-			if !a.underTop {
+			if !a.topEdge() {
 				t.Fatal("playlist did not scroll")
 			}
 			for range 2 {
@@ -104,15 +105,15 @@ func TestPlaylistsKeepIndependentScroll(t *testing.T) {
 	a.open(route{page: pagePlaylist, id: 1})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	tt.Scroll(1000, 550, 0, 700)
+	tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 700)
 	tt.Frame()
 	first, firstAt := visibleNavigationItem(t, tt, names[0])
 	a.open(route{page: pagePlaylist, id: 2})
 	tt.Frame()
-	if a.underTop {
+	if a.topEdge() {
 		t.Fatal("a new playlist inherited the previous playlist's scroll")
 	}
-	tt.Scroll(1000, 550, 0, 1000)
+	tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 1000)
 	tt.Frame()
 	second, secondAt := visibleNavigationItem(t, tt, names[1])
 	tt.Key(0, ui.KeyBack)
@@ -174,7 +175,7 @@ func TestCoveredPageKeepsItsPlace(t *testing.T) {
 			}
 		}
 		initialName, initialAt := visibleNavigationItem(t, tt, names)
-		tt.Wheel(700, 400, 0, 2400)
+		tt.Wheel(ui.Point{X: 700, Y: 400}, 0, 2400, false, 0)
 		tt.Advance(time.Second)
 		tt.Frame()
 		name, before := visibleNavigationItem(t, tt, names)
@@ -183,6 +184,7 @@ func TestCoveredPageKeepsItsPlace(t *testing.T) {
 		}
 
 		a.nowPlaying = true
+		a.refreshView()
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -191,6 +193,7 @@ func TestCoveredPageKeepsItsPlace(t *testing.T) {
 		}
 
 		a.nowPlaying = false
+		a.refreshView()
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -208,20 +211,20 @@ func TestScrollEdgesFollowContent(t *testing.T) {
 	}
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	if a.underTop {
+	if a.topEdge() {
 		t.Error("top edge shows before scrolling")
 	}
-	if !a.underBottom {
+	if !a.bottomEdge() {
 		t.Error("no bottom edge over a long page")
 	}
-	tt.Scroll(800, 400, 0, 100000)
+	tt.Scroll(ui.Point{X: 800, Y: 400}, 0, 100000)
 	tt.Advance(time.Second)
 	tt.Frame()
 	tt.Frame()
-	if !a.underTop {
+	if !a.topEdge() {
 		t.Error("no top edge after scrolling")
 	}
-	if a.underBottom {
+	if a.bottomEdge() {
 		t.Error("bottom edge shows at the end of the page")
 	}
 }
@@ -232,8 +235,8 @@ func TestShortPageHasNoEdges(t *testing.T) {
 	a.featured = []qqmusic.Playlist{{ID: 1, Name: "歌单"}}
 	tt := ui.NewTester(a.view, 1200, 1400)
 	tt.Frame()
-	if a.underTop || a.underBottom {
-		t.Errorf("edges on a page that fits: top %v bottom %v", a.underTop, a.underBottom)
+	if a.topEdge() || a.bottomEdge() {
+		t.Errorf("edges on a page that fits: top %v bottom %v", a.topEdge(), a.bottomEdge())
 	}
 }
 
@@ -330,15 +333,16 @@ func TestAcrylicSidebarFrames(t *testing.T) {
 			a := editTestApp()
 			a.settings.SidebarMaterial = material
 			a.pl.Cue(a.playlists[10].Tracks)
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				p := paletteFor(c.Theme())
-				ui.Box(c).Fill().Draw(func(painter *ui.Painter, r ui.Rect) {
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(painter *ui.Painter, r ui.Rect) {
 					switch material {
 					case "mica":
-						base := ui.Hex("#f3f3f3")
-						tint := ui.Hex("#e8eef2")
+						base := style.Hex("#f3f3f3")
+						tint := style.Hex("#e8eef2")
 						if dark {
-							base, tint = ui.Hex("#202020"), ui.Hex("#242a2e")
+							base, tint = style.Hex("#202020"), style.Hex("#242a2e")
 						}
 						painter.FillGradient(r, ui.LinearGradient{Angle: 150, Stops: []ui.GradientStop{
 							{Color: base, At: 0}, {Color: tint, At: 0.65}, {Color: base, At: 1},
@@ -350,14 +354,14 @@ func TestAcrylicSidebarFrames(t *testing.T) {
 							{Color: radixRed(dark, 4).Mix(p.sidebar, 0.7), At: 1},
 						}}, 0)
 					}
-				}).Children(func() { a.view(c) })
+				}).Children(func() { a.view() })
 			}, 1180, 780)
 			tt.SetDark(dark)
 			tt.SetVibrancy(material != "solid")
 			tt.Advance(400 * time.Millisecond)
 			tt.Frame()
 			if daily, ok := tt.Find("每日推荐"); ok {
-				tt.Move(daily.X+30, daily.Y+daily.H/2)
+				tt.MoveTo(ui.Point{X: daily.X + 30, Y: daily.Y + daily.H/2})
 				tt.Advance(300 * time.Millisecond)
 				tt.Frame()
 			}

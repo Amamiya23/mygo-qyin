@@ -184,7 +184,7 @@ func TestSettingsFrames(t *testing.T) {
 				a.cacheMoveDone, a.cacheMoveTotal = 2<<30, 5<<30
 				view, height = a.view, 580
 			}
-			tt := ui.NewTester(view, width, height)
+			tt := ui.NewTester(view, float32(width), float32(height))
 			tt.SetScale(2)
 			tt.SetDark(dark)
 			tt.Frame()
@@ -398,16 +398,34 @@ func TestHiResSettingsPersist(t *testing.T) {
 	}
 }
 
+// The badge follows the format of the playing stream.
 func TestQualityBadgeUsesActualStreamLevel(t *testing.T) {
-	st := &qqmusic.Stream{}
-	tt := ui.NewTester(func(c *ui.Context) { qualityBadge(c, st) }, 200, 80)
+	stream := ui.NewSignal[*qqmusic.Stream](nil)
+	tt := ui.NewTester(func() { ui.DynamicOn(stream.Get, qualityBadge) }, 200, 80)
 	for _, level := range []string{"hires", "lossless", "standard"} {
-		st.Level = level
+		stream.Set(&qqmusic.Stream{Level: level})
 		tt.Frame()
 		_, hiRes := tt.Find("Hi-Res")
 		_, lossless := tt.Find("无损")
 		if hiRes != (level == "hires") || lossless != (level == "lossless") {
 			t.Fatalf("incorrect badge for %s", level)
+		}
+	}
+}
+
+// The separate Settings window follows appearance changes while it is open.
+func TestSettingsWindowFollowsAppearance(t *testing.T) {
+	a := newTestApp()
+	var theme *ui.Memo[bool]
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		a.settingsView()
+		theme = ui.NewMemo(func() bool { return c.Theme().Dark })
+	}, 560, 720)
+	for _, wantDark := range []bool{true, false} {
+		tt.SetDark(wantDark)
+		if theme.Get() != wantDark {
+			t.Fatalf("settings window dark appearance = %t, want %t", theme.Get(), wantDark)
 		}
 	}
 }
@@ -427,7 +445,7 @@ func TestSettingsDisableAutomaticUpdateChecks(t *testing.T) {
 		if !ok {
 			t.Fatalf("no row %s", title)
 		}
-		tt.ClickAt(560-28-16-12, bounds.Y+bounds.H/2)
+		tt.ClickAt(ui.Point{X: 560 - 28 - 16 - 12, Y: bounds.Y + bounds.H/2})
 		tt.Frame()
 	}
 	toggle("自动检查更新")

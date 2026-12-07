@@ -7,13 +7,14 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func backdropTestView(art *artwork, tint ui.Color, style string) *ui.Tester {
+func backdropTestView(art *artwork, tint s.Color, style string) *ui.Tester {
 	a := newTestApp()
 	a.settings.setBackdropStyle(style)
-	return ui.NewTester(func(c *ui.Context) { a.backdrop(c, art, tint) }, 160, 80)
+	return ui.NewTester(func() { a.backdrop(art, tint) }, 160, 80)
 }
 
 func backdropTestArt(tint color.Color) *artwork {
@@ -176,8 +177,8 @@ func TestBackdropFlowEvolvesSmoothly(t *testing.T) {
 	}
 	art := &artwork{backdrop: ui.NewBitmap(blurImage(cover))}
 	render := func(drift float32) *image.RGBA {
-		return ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+		return ui.NewTester(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 				drawFlow(p, r, art, radixGray(true, 2), drift)
 			})
 		}, 160, 80).Image()

@@ -1,8 +1,7 @@
 package app
 
 import (
-	"fmt"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/player"
@@ -67,21 +66,22 @@ func (a *app) commitCacheDirectory(root string, cache *player.Cache) error {
 	return nil
 }
 
-func (a *app) cacheMigrationView(c *ui.Context) {
+func (a *app) cacheMigrationView() {
+	c := ui.Current()
 	p := a.pal
-	c.Root().Background(p.bg)
-	ui.Column(c).Fill().Center().Padding(40).Children(func() {
-		ui.Column(c).Width(360).Gap(16).Children(func() {
-			ui.Text(c, "正在迁移缓存").FontSize(22).FontWeight(600)
+	c.Root().Style(s.Background(p.bg))
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(40)).Children(func() {
+		ui.Column().Style(s.Width(360), s.Gap(16)).Children(func() {
+			ui.Text("正在迁移缓存").Style(s.FontSize(22), s.FontWeight(600))
 			progress := float32(0)
 			if a.cacheMoveTotal > 0 {
 				progress = float32(a.cacheMoveDone) / float32(a.cacheMoveTotal)
 			}
-			ui.Box(c).Height(6).Radius(3).Background(p.hairline).Children(func() {
-				ui.Box(c).Height(6).Radius(3).WidthPercent(progress * 100).Background(p.accent)
+			ui.Box().Style(s.Height(6), s.Radius(3), s.Background(p.hairline)).Children(func() {
+				ui.Box().Style(s.Height(6), s.Radius(3), s.Width(s.Percent(progress*100)), s.Background(p.accent))
 			})
-			ui.Text(c, fmt.Sprintf("%s / %s", megabytes(a.cacheMoveDone), megabytes(a.cacheMoveTotal))).FontSize(13).TextColor(p.muted)
+			ui.Textf("%s / %s", megabytes(a.cacheMoveDone), megabytes(a.cacheMoveTotal)).Style(s.FontSize(13), s.TextColor(p.muted))
 		})
 	})
-	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topBar(c)).DragWindow()
+	ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(topBar())).DragWindow()
 }

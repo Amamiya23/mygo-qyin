@@ -4,6 +4,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/lyrics"
@@ -28,15 +29,15 @@ const (
 // quietState is the quiet parts of the song Now Playing shows, and the
 // comment shown in one, kept as it fades away.
 type quietState struct {
-	track      int64
-	lines      int // how many lines they were found among
-	loaded     bool
-	quiets     []lyrics.Quiet
-	cm         *qqmusic.Comment
-	hotTrack   int64
-	hotFirst   *qqmusic.Comment
-	hotLen     int
-	hotShort   []*qqmusic.Comment
+	track    int64
+	lines    int // how many lines they were found among
+	loaded   bool
+	quiets   []lyrics.Quiet
+	cm       *qqmusic.Comment
+	hotTrack int64
+	hotFirst *qqmusic.Comment
+	hotLen   int
+	hotShort []*qqmusic.Comment
 }
 
 // quietComment returns the hot comment to show at pos, nil for none, and
@@ -98,96 +99,86 @@ func (a *app) quietComment(tr *qqmusic.Track, lines []lyrics.Line, loaded bool, 
 	return nil, 0
 }
 
-// quietShown returns how far a hot comment has come in on el, the
-// lyrics, from 0 to 1, keeping it to show as it goes, and whether one
-// shows now.
-func (a *app) quietShown(c *ui.Context, el ui.Element, tr *qqmusic.Track, lines []lyrics.Line, loaded bool) (float32, bool) {
-	pl := a.pl
-	cm, next := a.quietComment(tr, lines, loaded, pl.Position())
-	if pl.Playing() && next > 0 {
-		c.After(next + 20*time.Millisecond)
+// quietPlayback schedules the next comment boundary against the audio clock.
+func (a *app) quietPlayback(tr *qqmusic.Track, lines []lyrics.Line, loaded bool) (*ui.Animated, *ui.Signal[*qqmusic.Comment]) {
+	c := ui.Current()
+	dim := ui.NewAnimated(0, ui.Animation{Duration: 600 * time.Millisecond, NonMotion: true})
+	comment := ui.NewSignal[*qqmusic.Comment](nil)
+	var cancel func()
+	var tick func()
+	tick = func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+		cm, next := a.quietComment(tr, lines, loaded, a.pl.Position())
+		if cm != nil {
+			comment.Set(cm)
+		}
+		dim.Set(b2f(cm != nil))
+		if a.pl.Playing() && next > 0 {
+			cancel = c.After(next+20*time.Millisecond, tick)
+		}
 	}
-	to := float32(0)
-	if cm != nil {
-		to = 1
-	}
-	dim := el.AnimateTo("quiet", to, ui.Animation{Duration: 600 * time.Millisecond})
-	if cm != nil {
-		a.quiet.cm = cm
-	}
-	return dim, cm != nil
+	ui.Effect(func() { a.viewRevision(); tick() })
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	return dim, comment
 }
 
-// quietFaded is how much of the lyrics shows under a hot comment.
+// quietFaded is how much of the lyrics shows beneath a hot comment.
 const quietFaded = 0.06
 
-// quietUnder fades e, the lyrics, under a hot comment as far in as dim,
-// and hides it once the comment is all in.
-func quietUnder(e ui.Element, dim float32) ui.Element {
-	if dim > 0.98 {
-		e.Invisible()
-	} else if dim > 0.01 {
-		e.Opacity(1 - (1-quietFaded)*dim)
-	}
-	return e
+func quietUnder(e ui.Element, dim *ui.Animated) ui.Element {
+	return e.Style(ui.LiveOpacity(func() float32 { return 1 - (1-quietFaded)*dim.Get() }),
+		s.Invisible(func() bool { return dim.Get() > 0.98 }))
 }
 
-// quietCard shows the hot comment kept, top down the pane, as far in as
-// dim.
-func (a *app) quietCard(c *ui.Context, dim, top float32) {
-	a.hotCard(c, dim, 22, func(card ui.Element) { card.Absolute().Top(top).Left(0).Right(24) })
+func (a *app) quietCard(dim *ui.Animated, comment *ui.Signal[*qqmusic.Comment], top float32) {
+	a.hotCard(dim, comment, 22, s.Of(s.Position(s.Absolute), s.Top(top), s.Left(0), s.Right(24)))
 }
 
-// stageQuiet shows the hot comment kept in the middle of the stage, w
-// wide, its lines sung at f, as far in as dim.
-func (a *app) stageQuiet(c *ui.Context, dim, f, w float32) {
-	if dim <= 0.01 || a.quiet.cm == nil {
-		return
-	}
-	ui.Column(c.Key("quiet-stage")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
-		a.hotCard(c, dim, min(34, max(24, f*0.55)), func(card ui.Element) { card.Width(min(760, w*0.6)) })
+func (a *app) stageQuiet(dim *ui.Animated, comment *ui.Signal[*qqmusic.Comment], f, w float32) {
+	ui.Column().Style(fullPlaybackLayer(), s.Align(s.Center), s.Justify(s.Center)).PassThrough(true).Children(func() {
+		a.hotCard(dim, comment, min(34, max(24, f*0.55)), s.Width(min(760, w*0.6)))
 	})
 }
 
-// hotCard shows the hot comment kept, its words at size, as far in as dim;
-// place puts it where it goes.
-func (a *app) hotCard(c *ui.Context, dim, size float32, place func(ui.Element)) {
-	cm := a.quiet.cm
-	if dim <= 0.01 || cm == nil {
-		return
-	}
-	card := ui.ButtonBase(c.Key("quiet")).Column().AlignItems(ui.Start).
-		Padding(16, 12).Gap(14).Radius(14).FocusRing(false).Label("查看评论")
-	place(card)
-	// Each comment rises in on its own as it takes the last one's place.
-	seen := ui.Local(card, "seen", func() int64 { return 0 })
-	if *seen != cm.ID {
-		*seen = cm.ID
-		card.Jump("in", 0)
-	}
-	in := card.AnimateTo("in", 1, ui.Animation{Spring: ui.SpringOptions{Duration: 700 * time.Millisecond, Bounce: 0.1}})
-	card.Opacity(min(dim, max(0, in))).Translate(0, (1-in)*16)
-	if card.Hovered() {
-		card.Background(white.Alpha(0.06))
-	}
-	card.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).TextColor(white.Alpha(0.5)).Children(func() {
-			ui.Icon(c, iconComment).Size(14, 14)
-			ui.Text(c, "热评").FontSize(12.5).FontWeight(700).LetterSpacing(0.6)
-		})
-		ui.Text(c, cm.Content).FontSize(size).FontWeight(600).LineHeight(1.5).TextColor(white.Alpha(0.92)).MaxLines(6)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			a.avatar(c, cm.User.AvatarURL, 22, white.Alpha(0.1))
-			ui.Text(c, cm.User.Nickname).FontSize(13).TextColor(white.Alpha(0.6)).SingleLine().Shrink(1).MinWidth(0)
-			if cm.LikedCount > 0 {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Margin(0, 0, 0, 6).TextColor(white.Alpha(0.45)).Children(func() {
-					ui.Icon(c, iconThumb).Size(13, 13)
-					ui.Text(c, count(cm.LikedCount)).FontSize(12).FontFeatures("tnum")
-				})
+func (a *app) hotCard(dim *ui.Animated, comment *ui.Signal[*qqmusic.Comment], size float32, place s.Attr) {
+	ui.Show(func() bool { return dim.Get() > 0.01 }, func() {
+		ui.DynamicOn(comment.Get, func(cm *qqmusic.Comment) {
+			if cm == nil {
+				return
 			}
+			in := ui.NewAnimated(0, ui.Animation{Spring: ui.SpringOptions{Duration: 700 * time.Millisecond, Bounce: 0.1}})
+			ui.OnFrame(func(ui.Frame) bool {
+				in.Set(1)
+				return false
+			})
+			card := ui.ButtonBase().Key("quiet").Style(place, s.Direction(s.Vertical), s.Align(s.Start), s.Padding(16, 12), s.Gap(14), s.Radius(14),
+				ui.LiveOpacity(func() float32 { return min(dim.Get(), max(0, in.Get())) }), s.Y(func() float32 { return (1 - in.Get()) * 16 }),
+				s.Hover(s.Background(white.Alpha(0.06)))).FocusRing(false).Label("查看评论")
+			card.OnClick(func() { a.choosePane(paneComments) })
+			card.Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.TextColor(white.Alpha(0.5))).Children(func() {
+					ui.Icon(iconComment).Style(s.Width(14), s.Height(14))
+					ui.Text("热评").Style(s.FontSize(12.5), s.FontWeight(700), s.LetterSpacing(0.6))
+				})
+				ui.Text(cm.Content).Style(s.FontSize(size), s.FontWeight(600), s.LineHeight(1.5), s.TextColor(white.Alpha(0.92)), s.MaxLines(6))
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					a.avatar(cm.User.AvatarURL, 22, white.Alpha(0.1))
+					ui.Text(cm.User.Nickname).Style(s.FontSize(13), s.TextColor(white.Alpha(0.6)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+					if cm.LikedCount > 0 {
+						ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Margin(0, 0, 0, 6), s.TextColor(white.Alpha(0.45))).Children(func() {
+							ui.Icon(iconThumb).Style(s.Width(13), s.Height(13))
+							ui.Text(count(cm.LikedCount)).Style(s.FontSize(12), s.FontFeatures("tnum"))
+						})
+					}
+				})
+			})
 		})
 	})
-	if card.Clicked() {
-		a.npPane = paneComments
-	}
 }

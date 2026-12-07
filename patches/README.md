@@ -1,21 +1,21 @@
 # MyGo 本地补丁
 
-当前依赖为 [MyGo v0.11.0](https://github.com/egoist/mygo/releases/tag/v0.11.0)。
+当前依赖为 [MyGo v1.0.0-beta.2](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.2)。
 以下补丁均已应用到受 Git 跟踪的 `vendor/github.com/egoist/mygo`，
-路径相对 MyGo 根目录，可应用到干净的 v0.11.0。
+路径相对 MyGo 根目录，可应用到干净的 v1.0.0-beta.2。
 
 | 补丁 | 用途 |
 | --- | --- |
-| `mygo-v0.11.0-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
-| `mygo-v0.11.0-linux-layer-drag.patch` | 沿用上游 layer-shell 移动和缩放，保留面板边界约束与 xdg-output 逻辑坐标，修复 KDE 分数缩放下的底边定位与恢复。 |
-| `mygo-v0.11.0-macos-dev-icon.patch` | 开发包优先选择 `macos.icon` 的 `-dev` 兄弟文件，正确读取和缓存 ICNS，并监听文件或资产目录变化。 |
-| `mygo-v0.11.0-windows-state-compat.patch` | 将旧版本地补丁保存的 `windowsBounds` 读入上游 `pixel*` 字段；已有 `pixel*` 优先，下次保存使用上游格式。 |
-| `mygo-v0.11.0-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态，退出前进程被结束时仍可恢复。 |
-| `mygo-v0.11.0-windows-acrylic-flyout.patch` | 为支持系统背板的亚克力弹层保留隐藏的窗口标题框架，恢复 Windows DWM 的桌面模糊。 |
-| `mygo-v0.11.0-desktop-audio.patch` | 在上游新版重采样与输出实现上保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
-| `mygo-v0.11.0-render-resource-lifetime.patch` | 在预算压力下跨开关复用闲置遮罩，固定坐标裁剪保留可复用尺寸；D3D11 / GL / Metal 清理退场的临时纹理及离屏层，保留新版视频和上游 D3D11 闲置纹理清理。 |
-| `mygo-v0.11.0-retained-text-colors.patch` | 为保留的 TextLayout 缓存原绘制元数据并增加逐 span 前景色覆盖，外部歌词逐字淡入及重复描边时复用整行 shaping 与静态绘制信息。 |
-| `mygo-v0.11.0-glyph-color-damage.patch` | 字形几何与 atlas 不变时，将单纯前景色变化的重绘区域细化到变化字形；保留原场景、字形顺序与绘制效果。 |
+| `mygo-v1.0.0-beta.2-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
+| `mygo-v1.0.0-beta.2-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
+| `mygo-v1.0.0-beta.2-macos-dev-icon.patch` | 开发包优先选择 `macos.icon` 的 `-dev` 图标，读取和缓存 ICNS，并监听文件或资产目录变化。 |
+| `mygo-v1.0.0-beta.2-windows-state-compat.patch` | 顺序读取上游 `pixel*` 字段和旧版 `windowsBounds`，下次保存使用上游格式。 |
+| `mygo-v1.0.0-beta.2-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
+| `mygo-v1.0.0-beta.2-windows-acrylic-flyout.patch` | 为支持系统背板的亚克力弹层保留隐藏的窗口标题框架，恢复 Windows DWM 的桌面模糊。 |
+| `mygo-v1.0.0-beta.2-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
+| `mygo-v1.0.0-beta.2-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，并让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层。 |
+| `mygo-v1.0.0-beta.2-retained-text-layout.patch` | 导出 `ui.TextLayout` 类型别名，供外部歌词缓存整行布局。逐字着色使用上游 `Painter.TextColored`。 |
+| `mygo-v1.0.0-beta.2-glyph-color-damage.patch` | 在逐操作比较的场景中，当字形几何与 atlas 稳定时，将颜色变化的重绘范围细化到变化的字形。原生窗口的保留场景使用 1.0 的 `Kept` 路径。 |
 
 v0.11.0 已包含 Windows 合成器与原生 UI 渲染器共享硬件 D3D11 设备的
 [上游 PR #2596](https://github.com/egoist/mygo/pull/2596)，由正式版接替原 `windows-shared-d3d11` 本地补丁。
@@ -28,7 +28,12 @@ v0.9.2 已包含上游 Tester 同名内联链接目标修复（#1488）和解析
 
 ```powershell
 go mod vendor
-Get-ChildItem patches/mygo-v0.11.0-*.patch | ForEach-Object {
+Remove-Item -LiteralPath @(
+    'vendor/github.com/egoist/mygo/mygo.test'
+    'vendor/github.com/egoist/mygo/text.test'
+    'vendor/github.com/egoist/mygo/ui.test'
+)
+Get-ChildItem patches/mygo-v1.0.0-beta.2-*.patch | ForEach-Object {
     git apply --check --directory=vendor/github.com/egoist/mygo $_.FullName
     if ($LASTEXITCODE -ne 0) { throw "补丁检查失败：$($_.Name)" }
     git apply --directory=vendor/github.com/egoist/mygo $_.FullName
@@ -36,6 +41,7 @@ Get-ChildItem patches/mygo-v0.11.0-*.patch | ForEach-Object {
 }
 ```
 
+上游 v1.0.0-beta.2 的模块包内含三个已编译的 `.test` 文件。上面的命令在重建 vendor 时将它们移除。
 已应用时，将 `git apply --check` 改为 `git apply --reverse --check` 验证。
 升级依赖后需先检查上游是否已包含对应修复，再重新生成或移除补丁。
 
@@ -73,6 +79,10 @@ git apply --directory=vendor/github.com/mewkiz/flac patches/flac-v1.0.14-reuse-s
 未运行竞态检测。未生成安装器，未提交、推送或发布。验证产物在忽略目录
 `build/mygo-v0.9.2-upgrade/`。
 
+## Linux 面板的逻辑坐标
+
+MyGo 1.0 的 Linux 后端使用 GTK 4 和 `libgtk4-layer-shell.so.0`。GTK 4.14 已把 Wayland `xdg-output` 的逻辑坐标作为 GDK 显示器几何。面板定位、恢复和拖动由同一组逻辑坐标驱动。现在可以用 GTK 自带的协议读取，保留本地的拖动边界及几何变化通知。
+
 ## Windows 混合 DPI 窗口恢复
 
 v0.8.1 已包含上游原生像素坐标恢复，包括在目标屏幕创建 HWND，避免
@@ -103,7 +113,7 @@ Linux 目标机可运行 `go test github.com/egoist/mygo/internal/linux -run Tes
 关闭时传入零时长，不渲染音乐淡出，必要时只保留底层 5ms 防点击收尾。
 非正 `fade` 均跳过音乐淡出。应用等待上限为淡出时长加 1 秒，开启时 1.75 秒，关闭时 1 秒。
 
-KDE Wayland 在 150% 缩放时，部分 GTK 3 版本报告 1280×800 的屏幕，
+在 v0.11.0 及更早使用 GTK 3 的版本中，KDE Wayland 在 150% 缩放时可能报告 1280×800 的屏幕，
 而 KWin 的实际逻辑桌面为 1707×1067。layer-shell 面板启用后，补丁通过
 独立 Wayland 事件队列读取 xdg-output v2 的逻辑坐标，统一面板拖动、
 定位和工作区边界；缺少协议时保留 GTK 的原有坐标。
@@ -237,7 +247,7 @@ go test github.com/egoist/mygo/internal/gpu/d3d11 -count=5
 八份补丁在干净上游文件上逐份重应用，43 个受影响文件与当前 vendor 一致。
 GL / Metal 真机 GPU 尚未验收。
 
-## 外部歌词保留文本着色
+## v0.11.0 外部歌词保留文本着色
 
 `Painter.TextLayoutColors(layout, x, y, color, colors)` 使用原有整行布局，只替换
 各 span 的前景色。颜色不参与 MyGo 的 shaping 样式，因此保持原 span 边界即可

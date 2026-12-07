@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -207,186 +208,226 @@ func (a *app) startHeartMode() {
 }
 
 // fmPage is the personal FM: what it plays, large, over its cover's
-// colors, with the FM's own controls, and heart mode below.
-func (a *app) fmPage(c *ui.Context) {
-	top, bottom := a.insets(c)
-	ui.Scroll(c.Key("fm")).TrackScroll(&a.pageState().scroll).Grow(1).Padding(top+pageGap, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
-		a.startMark(c)
-		defer a.endMark(c)
-		// The mode the FM plays in, if it plays.
-		for i, m := range fmModes {
-			if a.pl.Radio() == fmRadio(m.mode) {
-				a.fmMode = i
-			}
-		}
-		ui.Row(c).AlignItems(ui.End).Children(func() {
-			ui.Box(c).Grow(1).Children(func() { a.heading(c, "电台", "无尽推荐") })
-			mode := a.fmMode
-			ui.Box(c).Margin(0, 0, 22, 0).Children(func() {
+// colors, with the FM's own controls.
+func (a *app) fmPage() {
+	top, bottom := a.insets()
+	scroll := a.pageState().scroll
+	a.setPageScroll(scroll)
+	ui.ScrollView().Key("fm").TrackScroll(scroll).Style(style.Grow(1), style.Padding(func() style.Edges {
+		top, bottom := a.insets()
+		return style.Pad(top+pageGap, pagePad, bottom+48, pagePad)
+	})).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
+		ui.Row().Style(style.Align(style.End)).Children(func() {
+			ui.Box().Style(style.Grow(1)).Children(func() { a.heading("电台", "无尽推荐") })
+			ui.Box().Style(style.Margin(0, 0, 22, 0)).Children(func() {
 				labels := make([]string, len(fmModes))
-				for i, m := range fmModes {
-					labels[i] = m.label
+				for i, mode := range fmModes {
+					labels[i] = mode.label
 				}
-				if segmented(c.Key("fm-mode"), &mode, labels...) {
-					a.fmMode = mode
-					// Playing the FM, it changes to the mode at once.
-					if strings.HasPrefix(a.pl.Radio(), "fm:") {
-						a.playFM()
+				ui.DynamicOn(func() int {
+					a.viewRevision()
+					for i, mode := range fmModes {
+						if a.pl.Radio() == fmRadio(mode.mode) {
+							return i
+						}
 					}
-				}
+					return a.fmMode
+				}, func(mode int) {
+					segmented(&mode, a.action(func() {
+						a.fmMode = mode
+						if strings.HasPrefix(a.pl.Radio(), "fm:") {
+							a.playFM()
+						}
+					}), labels...)
+				})
 			})
 		})
-		a.fmCard(c)
+		a.fmCard()
 	})
 }
 
 // fmCard shows the song the FM plays, or how to start it.
-func (a *app) fmCard(c *ui.Context) {
+func (a *app) fmCard() {
 	pl := a.pl
-	onFM := strings.HasPrefix(pl.Radio(), "fm:")
-	var tr *qqmusic.Track
-	if onFM {
-		tr = pl.Current()
-	}
-	var art *artwork
-	if tr != nil {
-		art = a.art.get(qqmusic.Sized(tr.Album.PicURL, 600), artBackdrop)
-	}
-	card := ui.Box(c.Key("fm-card")).Height(320).Radius(24).Background(radixSage(true, 3)).TextColor(white).
-		Shadow(0, 18, 44, -16, a.pal.cardShade)
-	in := artIn(card, backdrop(art))
-	card.Children(func() {
-		if in < 1 {
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(24).
-				LinearGradient(ui.LinearGradient{Angle: 135, Oklab: true, From: radixGreen(true, 6), To: radixSage(true, 2)})
+	track := ui.NewMemo(func() *qqmusic.Track {
+		a.viewRevision()
+		if strings.HasPrefix(pl.Radio(), "fm:") {
+			return pl.Current()
 		}
-		artImage(c, backdrop(art), 24, in)
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(24).
-			LinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-				{Color: radixInk.Alpha(0.35), At: 0},
-				{Color: radixInk.Alpha(0.1), At: 1},
-			}})
-		ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Padding(36, 40).Gap(40).AlignItems(ui.Center).Children(func() {
-			a.fmCovers(c, tr)
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
-				label := "电台 · " + fmModes[a.fmMode].label
-				if onFM {
-					label = radioLabel(pl.Radio())
-				}
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconRadio).Size(14, 14).TextColor(white.Alpha(0.75))
-					ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(white.Alpha(0.75))
+		return nil
+	})
+	bmp := ui.NewMemo(func() *ui.Bitmap {
+		a.artRevision()
+		if tr := track.Get(); tr != nil {
+			return backdrop(a.art.get(qqmusic.Sized(tr.Album.PicURL, 600), artBackdrop))
+		}
+		return nil
+	})
+	fade := ui.AnimateTo(func() float32 { return b2f(bmp.Get() != nil) }, artFade)
+	full := style.Of(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0))
+	ui.Box().Key("fm-card").Style(style.Height(320), style.Radius(24), style.Background(radixSage(true, 3)), style.TextColor(white),
+		style.Dynamic(func() style.Attr {
+			a.viewRevision()
+			return style.Shadow(style.BoxShadow{Y: 18, Blur: 44, Spread: -16, Color: a.pal.cardShade})
+		})).Children(func() {
+		ui.Box().Style(full, style.Radius(24), ui.GradientFill(ui.LinearGradient{
+			Angle: 135, Oklab: true, From: radixGreen(true, 6), To: radixSage(true, 2),
+		}))
+		ui.Show(func() bool { return bmp.Get() != nil }, func() {
+			ui.Image(func() ui.ImageSource { return bmp.Get() }).Fit(ui.Cover).Style(full, style.Radius(24), ui.LiveOpacity(fade.Get))
+		})
+		ui.Box().Style(full, style.Radius(24), ui.GradientFill(ui.LinearGradient{
+			Angle: 90, Stops: []ui.GradientStop{{Color: radixInk.Alpha(0.35), At: 0}, {Color: radixInk.Alpha(0.1), At: 1}},
+		}))
+		ui.Row().Style(full, style.Padding(36, 40), style.Gap(40), style.Align(style.Center)).Children(func() {
+			a.fmCovers(track)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(8)).Children(func() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Icon(iconRadio).Style(style.Width(14), style.Height(14), style.TextColor(white.Alpha(0.75)))
+					ui.Text(func() string {
+						a.viewRevision()
+						if name := pl.Radio(); strings.HasPrefix(name, "fm:") {
+							return radioLabel(name)
+						}
+						return radioLabel(fmRadio(fmModes[a.fmMode].mode))
+					}).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(white.Alpha(0.75)))
 				})
-				if tr == nil {
-					ui.Text(c, "听见更多好音乐").FontSize(30).FontWeight(800).LetterSpacing(-0.6)
-					ui.Text(c, "根据你的口味，一首接一首，不停推荐").FontSize(13.5).TextColor(white.Alpha(0.75))
-					ui.Row(c).Margin(18, 0, 0, 0).Children(func() {
-						label := "开始收听"
-						if a.radioStarting != "" && strings.HasPrefix(a.radioStarting, "fm:") {
-							label = "正在调频…"
-						}
-						if pillButton(c.Key("start"), iconPlay, label, white, radixSage(false, 12)).Clicked() {
-							a.playFM()
-						}
-					})
-					return
-				}
-				ui.Text(c, tr.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
-				switch {
-				case pl.Loading():
-					ui.Text(c, "正在缓冲…").FontSize(14).TextColor(white.Alpha(0.7)).SingleLine()
-				case pl.Err() != "":
-					ui.Text(c, pl.Err()).FontSize(14).TextColor(white).SingleLine()
-				default:
-					a.artistLinks(c, tr, white.Alpha(0.7), white, true).FontSize(14).SingleLine()
-				}
-				ui.Row(c).Gap(14).AlignItems(ui.Center).Margin(20, 0, 0, -8).Children(func() {
-					a.likeButton(c.Key("like"), tr, 20, white.Alpha(0.8))
-					play := ui.ButtonBase(c.Key("play")).Size(56, 56).Center().Radius(999).Background(white).TextColor(radixSage(false, 12)).Label("播放/暂停")
-					pose := ui.Pose{}
-					if play.Pressed() {
-						pose.Scale = 0.92
-					} else if play.Hovered() {
-						pose.Scale = 1.05
-					}
-					play.AnimatePose(pose, ui.Snappy)
-					play.Children(func() { playPause(c, play, pl.Playing(), 22) })
-					if play.Clicked() {
-						pl.TogglePlay()
-					}
-					if iconButton(c.Key("next"), iconNext, 20, white.Alpha(0.8), "下一首").Clicked() {
-						pl.Next()
+				ui.DynamicOn(track.Get, func(tr *qqmusic.Track) {
+					if tr == nil {
+						a.fmStartButton()
+					} else {
+						a.fmTrackDetails(tr)
 					}
 				})
 			})
 		})
+	})
+}
+
+func (a *app) fmStartButton() {
+	ui.Text("听见更多好音乐").Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6))
+	ui.Text("根据你的口味，一首接一首，不停推荐").Style(style.FontSize(13.5), style.TextColor(white.Alpha(0.75)))
+	ui.Row().Style(style.Margin(18, 0, 0, 0)).Children(func() {
+		ui.DynamicOn(func() bool {
+			a.viewRevision()
+			return strings.HasPrefix(a.radioStarting, "fm:")
+		}, func(starting bool) {
+			label := "开始收听"
+			if starting {
+				label = "正在调频…"
+			}
+			pillButton(iconPlay, label, white, radixSage(false, 12)).OnClick(a.action(a.playFM))
+		})
+	})
+}
+
+func (a *app) fmTrackDetails(tr *qqmusic.Track) {
+	pl := a.pl
+	ui.Text(tr.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+	ui.Show(func() bool { a.viewRevision(); return pl.Loading() }, func() {
+		ui.Text("正在缓冲…").Style(style.FontSize(14), style.TextColor(white.Alpha(0.7)), style.SingleLine(true))
+	}, func() {
+		ui.Show(func() bool { a.viewRevision(); return pl.Err() != "" }, func() {
+			ui.Text(func() string { a.viewRevision(); return pl.Err() }).Style(style.FontSize(14), style.TextColor(white), style.SingleLine(true))
+		}, func() {
+			a.artistLinks(tr, white.Alpha(0.7), white, true).Style(style.FontSize(14), style.SingleLine(true))
+		})
+	})
+	ui.Row().Style(style.Gap(14), style.Align(style.Center), style.Margin(20, 0, 0, -8)).Children(func() {
+		a.likeButton(tr, 20, white.Alpha(0.8))
+		ui.ButtonBase().Key("play").Style(style.Width(56), style.Height(56), style.Align(style.Center), style.Justify(style.Center),
+			style.Radius(999), style.Background(white), style.TextColor(radixSage(false, 12)),
+			style.Hover(style.Scale(1.05)), style.Pressed(style.Scale(0.92)),
+			ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true})).
+			Label("播放/暂停").Children(func() {
+			playPauseState(func() bool { a.viewRevision(); return pl.Playing() }, 22)
+		}).OnClick(a.action(pl.TogglePlay))
+		iconButton(iconNext, 20, white.Alpha(0.8), "下一首").OnClick(a.action(pl.Next))
 	})
 }
 
 // fmCovers stacks the cover playing over the next one's, which peeks out
 // behind it, tilted, as the FM's own player shows them.
-func (a *app) fmCovers(c *ui.Context, tr *qqmusic.Track) {
+func (a *app) fmCovers(track *ui.Memo[*qqmusic.Track]) {
 	const size = 232
-	ui.Box(c).Size(size+36, size).Shrink(0).Children(func() {
-		var next *qqmusic.Track
-		if tr != nil {
-			if order, at := a.pl.PlayOrder(); at >= 0 && at+1 < len(order) {
-				next = &a.pl.Queue()[order[at+1]]
+	ui.Box().Style(style.Width(size+36), style.Height(size), style.NoShrink(true)).Children(func() {
+		ui.DynamicOn(func() string {
+			a.viewRevision()
+			if track.Get() != nil {
+				order, at := a.pl.PlayOrder()
+				if at >= 0 && at+1 < len(order) {
+					queue, index := a.pl.Queue(), order[at+1]
+					if index >= 0 && index < len(queue) {
+						return queue[index].Album.PicURL
+					}
+				}
 			}
+			return ""
+		}, func(url string) {
+			if url != "" {
+				ui.Box().Style(style.Position(style.Absolute), style.Top(16), style.Left(36), style.Width(size-32), style.Height(size-32),
+					style.Radius(14), style.Opacity(0.55), style.Background(white.Alpha(0.12)),
+					style.Shadow(style.BoxShadow{Y: 10, Blur: 24, Spread: -8, Color: radixInk.Alpha(0.4)}),
+					style.Pose(style.Transform{Rotate: 6, X: 14})).
+					Children(func() { a.coverFill(url, 400, 14) })
+			}
+		})
+		scale := func() float32 {
+			a.viewRevision()
+			if track.Get() != nil && !a.pl.Playing() {
+				return 0.94
+			}
+			return 1
 		}
-		if next != nil {
-			back := ui.Box(c.Key(next.ID)).Absolute().Top(16).Left(36).Size(size-32, size-32).Radius(14).Opacity(0.55).Background(white.Alpha(0.12)).
-				Shadow(0, 10, 24, -8, radixInk.Alpha(0.4))
-			back.AnimatePose(ui.Pose{Rotate: 6, X: 14}, ui.Animation{Spring: ui.SpringOptions{Duration: 500 * time.Millisecond, Bounce: 0.2}})
-			back.Children(func() { a.coverFill(c, next.Album.PicURL, 400, 14) })
-		}
-		front := ui.Box(c.Key("front")).Absolute().Top(0).Left(0).Size(size, size).Radius(16).
-			Background(white.Alpha(0.12)).Shadow(0, 20, 44, -10, radixInk.Alpha(0.55))
-		if tr == nil {
-			front.Center().Children(func() {
-				ui.Icon(c, iconRadio).Size(64, 64).TextColor(white.Alpha(0.85))
+		ui.Box().Key("front").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(size), style.Height(size),
+			style.Radius(16), style.Background(white.Alpha(0.12)), style.Align(style.Center), style.Justify(style.Center),
+			style.Shadow(style.BoxShadow{Y: 20, Blur: 44, Spread: -10, Color: radixInk.Alpha(0.55)}),
+			style.Scale(scale), ui.Animate(&ui.Transition{
+				Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.25}},
+				Pose:      true,
+			})).Children(func() {
+			ui.DynamicOn(track.Get, func(tr *qqmusic.Track) {
+				if tr == nil {
+					ui.Icon(iconRadio).Style(style.Width(64), style.Height(64), style.TextColor(white.Alpha(0.85)))
+					return
+				}
+				ui.Box().Key(tr.ID).Style(style.Width(style.Fill), style.Height(style.Fill),
+					style.Enter(style.Scale(0.92)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true})).
+					Children(func() { a.coverFill(tr.Album.PicURL, 600, 16) })
 			})
-			return
-		}
-		scale := float32(1)
-		if !a.pl.Playing() {
-			scale = 0.94
-		}
-		front.AnimatePose(ui.Pose{Scale: scale}, ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.25}})
-		front.Children(func() {
-			ui.Box(c.Key(tr.ID)).Fill().Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.92}}).
-				Children(func() { a.coverFill(c, tr.Album.PicURL, 600, 16) })
 		})
 	})
 }
 
 // heartCard starts heart mode: songs like those the listener likes.
-func (a *app) heartCard(c *ui.Context, p palette) {
-	on := a.pl.Radio() == heartRadio
-	ui.Row(c).Padding(22, 26).Gap(20).Radius(18).AlignItems(ui.Center).Background(p.hover).Children(func() {
-		ui.Box(c).Size(56, 56).Radius(16).Center().Shrink(0).
-			LinearGradient(ui.LinearGradient{Angle: 135, Oklab: true, From: radixGreen(false, 9), To: radixGreen(false, 10)}).
-			TextColor(white).Children(func() { ui.Icon(c, iconHeartFill).Size(26, 26) })
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Text(c, "从你喜欢的音乐出发").FontSize(15).FontWeight(700)
-			ui.Text(c, "根据你红心过的歌曲，智能推荐风格相似的音乐，与你的喜欢穿插播放").FontSize(12.5).TextColor(p.muted)
+func (a *app) heartCard(p palette) {
+	on := func() bool { a.viewRevision(); return a.pl.Radio() == heartRadio }
+	ui.Row().Style(style.Padding(22, 26), style.Gap(20), style.Radius(18), style.Align(style.Center), style.Background(p.hover)).Children(func() {
+		ui.Box().Style(style.Width(56), style.Height(56), style.Radius(16), style.Align(style.Center),
+			style.Justify(style.Center), style.NoShrink(true), ui.GradientFill(ui.LinearGradient{
+				Angle: 135, Oklab: true, From: radixGreen(false, 9), To: radixGreen(false, 10),
+			}), style.TextColor(white)).Children(func() { ui.Icon(iconHeartFill).Style(style.Width(26), style.Height(26)) })
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+			ui.Text("从你喜欢的音乐出发").Style(style.FontSize(15), style.FontWeight(700))
+			ui.Text("根据你红心过的歌曲，智能推荐风格相似的音乐，与你的喜欢穿插播放").Style(style.FontSize(12.5), style.TextColor(p.muted))
 		})
-		if on {
-			if pillButton(c.Key("exit-heart"), iconX, "退出心动模式", p.press.Over(p.bg), p.text).Clicked() {
-				a.exitRadio()
+		ui.Show(on, func() {
+			pillButton(iconX, "退出心动模式", p.press.Over(p.bg), p.text).OnClick(a.action(a.exitRadio))
+		})
+		ui.DynamicOn(func() string {
+			a.viewRevision()
+			switch {
+			case a.profile == nil:
+				return "登录后开启"
+			case on():
+				return "正在播放"
+			case a.radioStarting == heartRadio:
+				return "正在开启…"
+			default:
+				return "开启心动模式"
 			}
-		}
-		label := "开启心动模式"
-		switch {
-		case a.profile == nil:
-			label = "登录后开启"
-		case on:
-			label = "正在播放"
-		case a.radioStarting == heartRadio:
-			label = "正在开启…"
-		}
-		if pillButton(c.Key("heart"), iconHeartFill, label, p.accent, p.onAccent).Clicked() {
-			a.startHeartMode()
-		}
+		}, func(label string) {
+			pillButton(iconHeartFill, label, p.accent, p.onAccent).OnClick(a.action(a.startHeartMode))
+		})
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"lilt/internal/lyrics"
 	"lilt/internal/player"
@@ -37,26 +38,27 @@ func RunDesktopLyricsProbe(dir string, duration time.Duration, check bool) error
 	a.pl.Changed = func() { a.redraw() }
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Lilt Lyrics Probe", Width: 580, Height: 300,
-			Content: ui.View(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(24).Gap(12).Background(radixSage(c.Theme().Dark, 2)).Children(func() {
-					ui.Text(c, "桌面歌词 · 原生窗口验证").FontSize(20)
-					ui.Row(c).Gap(8).Children(func() {
-						ui.Button(c, "打开歌词").OnClick(func() { a.setDesktopLyricsEnabled(true) })
-						ui.Button(c, "锁定歌词").OnClick(func() { a.desktopLyrics.setLocked(true) })
-						ui.Button(c, "解锁歌词").OnClick(func() { a.desktopLyrics.setLocked(false) })
-						ui.Button(c, "关闭歌词").OnClick(func() { a.setDesktopLyricsEnabled(false) })
-						ui.Button(c, "测试菜单").OnClick(func() { a.trayMenu().Popup(a.win) })
+			Content: ui.View(func() {
+				c := ui.Current()
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(12), s.Background(radixSage(c.Theme().Dark, 2))).Children(func() {
+					ui.Text("桌面歌词 · 原生窗口验证").Style(s.FontSize(20))
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.Button("打开歌词").OnClick(func() { a.setDesktopLyricsEnabled(true) })
+						ui.Button("锁定歌词").OnClick(func() { a.desktopLyrics.setLocked(true) })
+						ui.Button("解锁歌词").OnClick(func() { a.desktopLyrics.setLocked(false) })
+						ui.Button("关闭歌词").OnClick(func() { a.setDesktopLyricsEnabled(false) })
+						ui.Button("测试菜单").OnClick(func() { a.trayMenu().Popup(a.win) })
 					})
-					ui.Row(c).Gap(8).Children(func() {
-						ui.Button(c, "隐藏主窗 3 秒").OnClick(func() {
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.Button("隐藏主窗 3 秒").OnClick(func() {
 							a.win.Hide()
 							time.AfterFunc(3*time.Second, func() { mygo.RunOnMain(a.showMain) })
 						})
-						ui.Button(c, "英文长句").OnClick(func() {
+						ui.Button("英文长句").OnClick(func() {
 							a.pl.SetLyrics(lyrics.Build("[00:01.00]Let every small and ordinary moment become a melody that stays with us through the long night", "[00:01.00]让每个平凡瞬间化作旋律，陪伴我们走过漫长的夜晚", ""))
 							a.redraw()
 						})
-						ui.Button(c, "退出验证").OnClick(mygo.App.Quit)
+						ui.Button("退出验证").OnClick(mygo.App.Quit)
 					})
 				})
 			})})

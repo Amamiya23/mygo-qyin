@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,6 +49,7 @@ type report struct {
 type probe struct {
 	main, lyrics           *mygo.Window
 	phase                  string
+	shownPhase             *ui.Signal[string]
 	builds                 int
 	anchor                 attachment
 	duration               time.Duration
@@ -96,23 +98,23 @@ func main() {
 
 func (p *probe) start() {
 	p.phase = "floating"
+	p.shownPhase = ui.NewSignal(p.phase)
 	p.main = mygo.NewWindow(mygo.WindowOptions{Title: "Lilt · taskbar T0 probe", Width: 460, Height: 180, Hidden: true, Content: ui.View(p.mainView)})
 	p.main.OnClosed(func() { p.finish(false); mygo.App.Quit() })
 	p.main.ShowInactive()
 	p.newLyrics()
-	p.phase = "floating"
 	p.lyrics.ShowInactive()
 	p.schedule(p.duration/2, p.capture)
 	p.schedule(p.duration, p.embed)
 }
 
-func (p *probe) mainView(c *ui.Context) {
+func (p *probe) mainView() {
 	// Radix Slate dark step 1 background and step 12 text.
-	ui.Column(c).Fill().Padding(24).Gap(12).Background(ui.Hex("#111113")).Children(func() {
-		ui.Text(c, "任务栏歌词 · T0").FontSize(22).TextColor(ui.Hex("#edeef0"))
-		ui.Text(c, p.phase).FontSize(14).TextColor(ui.Hex("#b0b4ba"))
-		ui.Text(c, "浮窗 → 任务栏 → 返回浮窗 → 重建窗口").FontSize(13).TextColor(ui.Hex("#b0b4ba"))
-		ui.Button(c, "结束验证").OnClick(func() { p.finish(false); mygo.App.Quit() })
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24), style.Gap(12), style.Background(style.Hex("#111113"))).Children(func() {
+		ui.Text("任务栏歌词 · T0").Style(style.FontSize(22), style.TextColor(style.Hex("#edeef0")))
+		ui.Text(p.shownPhase).Style(style.FontSize(14), style.TextColor(style.Hex("#b0b4ba")))
+		ui.Text("浮窗 → 任务栏 → 返回浮窗 → 重建窗口").Style(style.FontSize(13), style.TextColor(style.Hex("#b0b4ba")))
+		ui.Button("结束验证").OnClick(func() { p.finish(false); mygo.App.Quit() })
 	})
 }
 
@@ -123,13 +125,14 @@ func (p *probe) newLyrics() {
 	placeFloating(p.lyrics.NativeHandle())
 }
 
-func (p *probe) lyricsView(c *ui.Context) {
+func (p *probe) lyricsView() {
+	c := ui.Current()
 	p.builds++
-	c.Root().Background(ui.Transparent)
+	c.Root().Style(style.Background(style.Transparent))
 	// The background stays transparent; text colors are Radix Slate dark steps 12/11.
-	ui.Column(c).Fill().Center().Children(func() {
-		ui.Text(c, "晴天 · 君をのせて").FontSize(16).FontWeight(600).TextColor(ui.Hex("#edeef0")).SingleLine()
-		ui.Text(c, p.phase).FontSize(10).TextColor(ui.Hex("#b0b4ba")).SingleLine()
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		ui.Text("晴天 · 君をのせて").Style(style.FontSize(16), style.FontWeight(600), style.TextColor(style.Hex("#edeef0")), style.SingleLine(true))
+		ui.Text(p.shownPhase).Style(style.FontSize(10), style.TextColor(style.Hex("#b0b4ba")), style.SingleLine(true))
 	})
 }
 
@@ -145,8 +148,7 @@ func (p *probe) schedule(delay time.Duration, fn func()) {
 
 func (p *probe) changePhase(phase string) {
 	p.phase = phase
-	p.main.Invalidate()
-	p.lyrics.Invalidate()
+	p.shownPhase.Set(phase)
 	p.schedule(p.duration/2, p.capture)
 }
 

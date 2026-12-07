@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"lilt/internal/lyrics"
 	"lilt/internal/qqmusic"
@@ -25,22 +26,29 @@ func TestTaskbarLyricsPausedSeek(t *testing.T) {
 	a, d := taskbarLyricsViewFixture()
 	a.pl.SetLyrics(lyrics.Build("", "", "[1000,10000]我们一起走过漫长道路(1000,5000)直到音乐带我们走向远方(6000,5000)"))
 	var offset float32
-	tt := ui.NewTester(func(c *ui.Context) {
+	var cache externalLyricLayoutCache
+	measure := func() {
 		content := d.content(a.pl.Position())
-		layout := makeTaskbarLyricLayout(c, content, a.pl.Position(), d.dark, 42)
+		layout := cache.taskbarLayoutDefault(content, a.pl.Position(), d.dark, 42)
 		offset = taskbarLyricOffset(layout.width, 108, layout.progressX)
-		d.view(c)
-	}, 120, 42)
+	}
+	tt := ui.NewTester(d.view, 120, 42)
 	a.pl.Seek(time.Second)
+	d.refreshView()
 	tt.Frame()
+	measure()
 	start := offset
 	a.pl.Seek(10 * time.Second)
+	d.refreshView()
 	tt.Frame()
+	measure()
 	if offset >= start || offset >= 0 {
 		t.Fatalf("forward seek did not reveal later words: start=%v after=%v", start, offset)
 	}
 	a.pl.Seek(time.Second)
+	d.refreshView()
 	tt.Frame()
+	measure()
 	if offset != start || a.pl.Playing() {
 		t.Fatalf("paused backward seek retained scroll or resumed audio: offset=%v want=%v playing=%t", offset, start, a.pl.Playing())
 	}
@@ -78,21 +86,22 @@ func TestTaskbarLyricsTwoLineContent(t *testing.T) {
 				t.Fatalf("wrong secondary sentence: preview=%q translation=%q", content.preview, content.translation)
 			}
 			for _, height := range []int{28, 42} {
-				tt := ui.NewTester(func(c *ui.Context) {
-					layout := makeTaskbarLyricLayout(c, content, a.pl.Position(), d.dark, float32(height))
+				tt := ui.NewTester(func() {
+					var cache externalLyricLayoutCache
+					layout := cache.taskbarLayoutDefault(content, a.pl.Position(), d.dark, float32(height))
 					if tc.preview != "" || tc.translated != "" {
 						if layout.secondary == nil {
 							t.Fatal("compact layout discarded the second sentence")
 						}
-						_, secondaryHeight := layout.secondary.Size()
+						secondaryHeight := layout.secondary.Height
 						if secondaryHeight != layout.originalHeight || layout.height > float32(height) {
 							t.Fatalf("rows differ in size or exceed taskbar: first=%v second=%v total=%v available=%d", layout.originalHeight, secondaryHeight, layout.height, height)
 						}
 					} else if layout.secondary != nil {
 						t.Fatal("foreign song without translation borrowed the next sentence")
 					}
-					d.view(c)
-				}, 280, height)
+					d.view()
+				}, 280, float32(height))
 				tt.Frame()
 				if !taskbarFrameHasInk(tt.Image()) {
 					t.Fatal("two-line layout stopped painting")
@@ -118,9 +127,10 @@ func TestTaskbarLyricsDoubleLineAlternation(t *testing.T) {
 		"[1000,2000]短句(1000,2000)\n[4000,10000]我们一起走过漫长道路(4000,5000)直到音乐带我们走向远方(9000,5000)\n[16000,2000]下一段(16000,2000)",
 	))
 	var row1Layout, row2Early, row2Late taskbarLyricLayout
-	tt := ui.NewTester(func(c *ui.Context) {
+	var cache externalLyricLayoutCache
+	measure := func() {
 		content := d.content(a.pl.Position())
-		layout := makeTaskbarLyricLayout(c, content, a.pl.Position(), d.dark, 42)
+		layout := cache.taskbarLayoutDefault(content, a.pl.Position(), d.dark, 42)
 		switch a.pl.Position() {
 		case 2 * time.Second:
 			row1Layout = layout
@@ -129,17 +139,23 @@ func TestTaskbarLyricsDoubleLineAlternation(t *testing.T) {
 		case 12 * time.Second:
 			row2Late = layout
 		}
-		d.view(c)
-	}, 160, 42)
+	}
+	tt := ui.NewTester(d.view, 160, 42)
 	a.pl.Seek(2 * time.Second)
+	d.refreshView()
 	tt.Frame()
+	measure()
 	if row1Layout.activeRow != 0 || row1Layout.secondaryProgressX != 0 || len(row1Layout.secondaryWordColors) != 2 {
 		t.Fatalf("row 1 should keep row 2 waiting at start: %+v", row1Layout)
 	}
 	a.pl.Seek(5 * time.Second)
+	d.refreshView()
 	tt.Frame()
+	measure()
 	a.pl.Seek(12 * time.Second)
+	d.refreshView()
 	tt.Frame()
+	measure()
 	if row2Early.activeRow != 1 || row2Late.activeRow != 1 {
 		t.Fatalf("row 2 did not become active in place: early=%d late=%d", row2Early.activeRow, row2Late.activeRow)
 	}
@@ -225,6 +241,7 @@ func TestTaskbarLyricsInstrumental(t *testing.T) {
 		t.Fatal("instrumental status was not painted")
 	}
 	a.pl.SetLyrics(nil)
+	a.redraw()
 	tt.Frame()
 	if a.pl.Instrumental() || taskbarFrameHasInk(tt.Image()) {
 		t.Fatal("missing lyrics retained the previous instrumental status")
@@ -244,15 +261,17 @@ func TestTaskbarLyricsClearsUnavailableContent(t *testing.T) {
 			switch reason {
 			case "missing":
 				a.pl.SetLyrics(nil)
+				a.redraw()
 			case "prelude":
 				a.pl.Seek(0)
+				a.redraw()
 			case "hidden":
-				d.visible = false
+				d.hide()
 			case "disabled":
 				a.settings.TaskbarLyrics = false
+				a.redraw()
 			case "no-track":
-				d.a = newTestApp()
-				d.a.settings.TaskbarLyrics = true
+				a.pl.Remove(0)
 			}
 			tt.Frame()
 			if taskbarFrameHasInk(tt.Image()) {
@@ -331,9 +350,9 @@ func TestTaskbarLyricsFrames(t *testing.T) {
 				a.pl.SetInstrumentalLyrics()
 			}
 			a.pl.Seek(scene.position)
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Background(radixGray(scene.dark, 2)).Children(func() { d.view(c) })
-			}, scene.width, scene.height)
+			tt := ui.NewTester(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(radixGray(scene.dark, 2))).Children(func() { d.view() })
+			}, float32(scene.width), float32(scene.height))
 			tt.Frame()
 			f, err := os.Create(filepath.Join(dir, "taskbar-lyrics-"+scene.name+".png"))
 			if err != nil {

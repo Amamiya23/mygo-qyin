@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -169,7 +170,7 @@ func (a *app) acceptMembershipExpiry(id int64, d *userData, level qqmusic.Member
 	}
 }
 
-func (a *app) membershipBadge(c *ui.Context, id int64, d *userData) {
+func (a *app) membershipBadge(id int64, d *userData) {
 	p := a.pal
 	label, ink, background := "会员状态未知", p.muted, radixSage(p.dark, 3)
 	switch d.membership {
@@ -185,30 +186,34 @@ func (a *app) membershipBadge(c *ui.Context, id int64, d *userData) {
 	} else if d.memberLoading && d.membership == "" {
 		label = "正在查询会员状态"
 	}
-	ui.Row(c).Shrink(1).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Box(c).Padding(3, 8).Radius(4).Background(background).Children(func() {
-			ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(ink).SingleLine()
+	ui.Row().Style(style.Shrink(1), style.Wrap(true), style.Align(style.Center), style.Gap(8)).Children(func() {
+		ui.Box().Style(style.Padding(3, 8), style.Radius(4), style.Background(background)).Children(func() {
+			ui.Text(label).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(ink), style.SingleLine(true))
 		})
 		if !d.memberErr && !d.expiryErr && d.memberExpiry != "" {
-			ui.Text(c, d.memberExpiry+" 到期").FontSize(12).TextColor(p.muted).SingleLine()
+			ui.Text(d.memberExpiry+" 到期").Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
 		}
-		if d.memberErr && ui.ButtonBase(c).Label("重试会员状态").Padding(4, 6).Children(func() {
-			ui.Text(c, "重试").FontSize(12).TextColor(p.accent)
-		}).Clicked() {
-			a.loadMembership(id, d)
+		if d.memberErr {
+			ui.ButtonBase().Label("重试会员状态").Style(style.Padding(4, 6)).Children(func() {
+				ui.Text("重试").Style(style.FontSize(12), style.TextColor(p.accent))
+			}).OnClick(a.action(func() {
+				a.loadMembership(id, d)
+			}))
 		}
 		if d.memberErr && !d.expiryErr {
 			if d.greenExpiry != "" {
-				ui.Text(c, "绿钻有效期至 "+d.greenExpiry).FontSize(12).TextColor(p.muted).SingleLine()
+				ui.Text("绿钻有效期至 "+d.greenExpiry).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
 			}
 			if d.superExpiry != "" {
-				ui.Text(c, "超级会员有效期至 "+d.superExpiry).FontSize(12).TextColor(p.muted).SingleLine()
+				ui.Text("超级会员有效期至 "+d.superExpiry).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
 			}
 		}
-		if !d.memberErr && d.expiryErr && ui.ButtonBase(c).Label("重试到期时间").Padding(4, 6).Children(func() {
-			ui.Text(c, "到期时间获取失败，重试").FontSize(12).TextColor(p.accent)
-		}).Clicked() {
-			a.loadMembershipExpiry(id, d, d.membership)
+		if !d.memberErr && d.expiryErr {
+			ui.ButtonBase().Label("重试到期时间").Style(style.Padding(4, 6)).Children(func() {
+				ui.Text("到期时间获取失败，重试").Style(style.FontSize(12), style.TextColor(p.accent))
+			}).OnClick(a.action(func() {
+				a.loadMembershipExpiry(id, d, d.membership)
+			}))
 		}
 	})
 }
@@ -255,76 +260,76 @@ func publicPlaylists(lists []qqmusic.Playlist, uid int64) []qqmusic.Playlist {
 	return out
 }
 
-func (a *app) userPage(c *ui.Context) {
+func (a *app) userPage() {
 	p := a.pal
 	id := a.route.id
 	d := a.users[id]
 	if d.user == nil {
 		if d.loading == 0 {
-			a.centered(c, d.err, func() { a.loadUser(id) })
+			a.centered(d.err, func() { a.loadUser(id) })
 			return
 		}
-		s := a.pageShimmer(c)
-		a.scrollPage(c, func() {
-			a.playlistHeaderSkeleton(c, s)
-			a.playlistCardsSkeleton(c, s, a.columns(c, 168), 168, false)
+		s := a.pageShimmer()
+		a.scrollPage(func() {
+			a.playlistHeaderSkeleton(s)
+			a.playlistCardsSkeleton(s, a.columns(168), 168, false)
 		})
 		return
 	}
 	u := d.user
 	own := a.profile != nil && a.profile.UserID == id
-	a.scrollPageRows(c, func(allowHover bool, glide *hoverGlideTarget) {
-		ui.Row(c).Gap(28).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(artistPhotoSize, artistPhotoSize).Radius(artistPhotoSize/2).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
-				a.coverFill(c, u.AvatarURL, 600, artistPhotoSize/2)
+	a.scrollPageRows(func(allowHover func() bool, glide *hoverGlideTarget) {
+		ui.Row().Style(style.Gap(28), style.Align(style.Center)).Children(func() {
+			ui.Box().Style(style.Width(artistPhotoSize), style.Height(artistPhotoSize)).Style(style.Radius(artistPhotoSize/2), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+				a.coverFill(u.AvatarURL, 600, artistPhotoSize/2)
 			})
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Start).Gap(8).Children(func() {
-				ui.Text(c, u.Nickname).MinWidth(0).FontSize(30).FontWeight(700).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Align(style.Start), style.Gap(8)).Children(func() {
+				ui.Text(u.Nickname).Style(style.MinWidth(0), style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
 				if own {
-					a.membershipBadge(c, id, d)
+					a.membershipBadge(id, d)
 				}
 				if u.Signature != "" {
-					ui.Text(c, u.Signature).FontSize(12.5).TextColor(p.muted).MaxLines(2).LineHeight(1.45)
+					ui.Text(u.Signature).Style(style.FontSize(12.5), style.TextColor(p.muted), style.MaxLines(2), style.LineHeight(1.45))
 				}
 			})
 		})
-		a.section(c, "创建的歌单")
+		a.section("创建的歌单")
 		switch {
 		case d.loading > 0:
-			a.playlistCardsSkeleton(c, a.pageShimmer(c), a.columns(c, 168), 168, false)
+			a.playlistCardsSkeleton(a.pageShimmer(), a.columns(168), 168, false)
 		case len(d.playlists) == 0:
-			a.empty(c, "暂无公开歌单")
+			a.empty("暂无公开歌单")
 		default:
-			ui.Grid(c).Columns(a.columns(c, 168)).GapX(20).GapY(28).Children(func() {
+			ui.Box().Style(style.Columns(style.Repeat(a.columns(168), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range d.playlists {
-					a.playlistCard(c.Key(d.playlists[i].ID), &d.playlists[i])
+					a.playlistCard(&d.playlists[i])
 				}
 			})
 		}
 		if own && d.podcastsShown {
-			a.section(c, "订阅的播客")
+			a.section("订阅的播客")
 			if len(d.podcasts) == 0 {
-				a.empty(c, "还没有订阅播客")
+				a.empty("还没有订阅播客")
 			}
-			columns := a.columns(c, 340)
+			columns := a.columns(340)
 			var podcastGlide *hoverGlideTarget
 			if columns == 1 {
 				podcastGlide = glide
 			}
-			ui.Grid(c).Columns(columns).GapX(8).GapY(4).Margin(0, -12).Children(func() {
+			ui.Box().Style(style.Columns(style.Repeat(columns, style.Fr(1))), style.GapX(8), style.GapY(4), style.Margin(0, -12)).Children(func() {
 				for i := range d.podcasts {
-					a.podcastRow(c.Key(d.podcasts[i].ID), &d.podcasts[i], allowHover, podcastGlide)
+					a.podcastRow(&d.podcasts[i], allowHover, podcastGlide)
 				}
 			})
 		}
 		if own && d.artistsShown {
-			a.section(c, "关注的歌手")
+			a.section("关注的歌手")
 			if len(d.artists) == 0 {
-				a.empty(c, "还没有关注歌手")
+				a.empty("还没有关注歌手")
 			}
-			ui.Grid(c).Columns(a.columns(c, 132)).GapX(20).GapY(28).Children(func() {
+			ui.Box().Style(style.Columns(style.Repeat(a.columns(132), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range d.artists {
-					a.artistCard(c.Key(d.artists[i].ID), &d.artists[i])
+					a.artistCard(&d.artists[i])
 				}
 			})
 		}
@@ -332,25 +337,26 @@ func (a *app) userPage(c *ui.Context) {
 }
 
 // userRow is a user in a list, opening their page.
-func (a *app) userRow(c *ui.Context, u *qqmusic.User, allowHover bool, glide *hoverGlideTarget) {
+func (a *app) userRow(u *qqmusic.User, allowHover func() bool, glide *hoverGlideTarget) {
 	p := a.pal
-	row := ui.ButtonBase(c).Padding(10, 12).Gap(14).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(u.Nickname)
-	hovered := allowHover && row.Hovered()
-	glide.background(row, p, false, hovered)
-	metaColor := p.muted
-	if hovered {
-		metaColor = p.muted.Mix(p.text, 0.22)
+	row := ui.ButtonBase().Style(style.Padding(10, 12), style.Gap(14), style.Radius(10), style.Align(style.Center)).FocusRing(false).Label(u.Nickname)
+	hovered := glide.background(row, p, func() bool { return false }, allowHover)
+	metaColor := func() style.Color {
+		if hovered() {
+			return p.muted.Mix(p.text, 0.22)
+		}
+		return p.muted
 	}
 	row.Children(func() {
-		a.cover(c, u.AvatarURL, 120, 48, 24)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Text(c, u.Nickname).FontSize(14).FontWeight(600).SingleLine()
+		a.cover(u.AvatarURL, 120, 48, 24)
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+			ui.Text(u.Nickname).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true))
 			if u.Signature != "" {
-				ui.Text(c, u.Signature).FontSize(12.5).TextColor(metaColor).SingleLine()
+				ui.Text(u.Signature).Style(style.FontSize(12.5), style.TextColor(metaColor), style.SingleLine(true))
 			}
 		})
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		a.open(route{page: pageUser, id: u.UserID})
-	}
+	})
 }

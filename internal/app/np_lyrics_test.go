@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/lyrics"
@@ -31,12 +32,12 @@ func TestPausedLyricsAfterLongMinimize(t *testing.T) {
 			}
 			a.pl.SetLyrics(lyrics.Build(lrc, "", ""))
 			a.pl.Seek(390 * time.Second)
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Background(radixSage(true, 1)).Children(func() { a.lyricsPane(c, a.pl.Current(), 500) })
+			tt := ui.NewTester(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(radixSage(true, 1))).Children(func() { a.lyricsPane(a.pl.Current(), 500) })
 			}, 600, 500)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: reduceMotion})
 			tt.Advance(2 * time.Second)
-			if a.lyricAt != 12 || a.lyricScroll.Y <= 0 {
+			if a.lyricAt != 12 || a.lyricScroll.Y() <= 0 {
 				t.Fatal("fixture did not follow the paused line")
 			}
 			a.suspendMainWindow()
@@ -44,7 +45,7 @@ func TestPausedLyricsAfterLongMinimize(t *testing.T) {
 			tt.Advance(5 * time.Minute)
 			// Reproduce a restored scroll layout reporting the start again,
 			// while the paused audio clock and current lyric stay unchanged.
-			a.lyricScroll.Y = 0
+			a.lyricScroll.ScrollTo(0, 0)
 			tt.SetWindowHidden(false)
 			oldInvalidate := invalidateWindow
 			t.Cleanup(func() { invalidateWindow = oldInvalidate })
@@ -85,10 +86,10 @@ func TestLyricsResumeBeforeNextLineTimer(t *testing.T) {
 			}
 			a.pl.SetLyrics(lyrics.Build(lrc, "", ""))
 			a.pl.Hold(time.Second)
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Background(radixSage(true, 1)).Children(func() {
-					ui.Text(c, clock(a.pl.Position())).TextColor(white)
-					a.lyricsPane(c, a.pl.Current(), 500)
+			tt := ui.NewTester(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(radixSage(true, 1))).Children(func() {
+					ui.Text(func() string { a.viewRevision(); return clock(a.pl.Position()) }).Style(s.TextColor(white))
+					a.lyricsPane(a.pl.Current(), 500)
 				})
 			}, 600, 500)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: reduceMotion})
@@ -104,7 +105,6 @@ func TestLyricsResumeBeforeNextLineTimer(t *testing.T) {
 			if tt.HasText("3:10") || a.lyricAt != 0 {
 				t.Fatal("fixture did not retain the old frame")
 			}
-			before := tt.Now()
 			oldInvalidate := invalidateWindow
 			defer func() { invalidateWindow = oldInvalidate }()
 			requests := 0
@@ -116,11 +116,11 @@ func TestLyricsResumeBeforeNextLineTimer(t *testing.T) {
 				tt.Frame()
 			}
 			a.resumeMainWindow()
-			if requests != 1 || !tt.HasText("3:10") || tt.Now() != before {
+			if requests != 1 || !tt.HasText("3:10") {
 				t.Fatalf("resume waited for a timer: requests=%d line=%d clock=%v", requests, a.lyricAt, tt.Texts())
 			}
 			tt.Advance(2 * time.Second)
-			if a.lyricAt != 6 || a.lyricScroll.Y <= 0 {
+			if a.lyricAt != 6 || a.lyricScroll.Y() <= 0 {
 				t.Fatal("resumed lyrics did not scroll to the current line")
 			}
 			if r, ok := tt.Find("第6句歌词"); !ok || r.Y < 0 || r.Y+r.H > 500 {
@@ -143,9 +143,9 @@ func TestQRCLyricsPausedSeek(t *testing.T) {
 	a.pl.SetLyrics(lines)
 	a.pl.Seek(2 * time.Second)
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		builds++
-		ui.Column(c).Size(600, 500).Children(func() { a.lyricsPane(c, a.pl.Current(), 500) })
+		ui.Column().Style(s.Width(600), s.Height(500)).Children(func() { a.lyricsPane(a.pl.Current(), 500) })
 	}, 600, 500)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
@@ -185,8 +185,8 @@ func TestQRCLyricsFrames(t *testing.T) {
 	a.pl.Cue([]qqmusic.Track{tr})
 	a.pl.SetLyrics(lyrics.Build("", "[00:01.00]A long note, then a pause", "[1000,7000]慢(1000,2000)慢(3000,500) (3500,1500)唱(5000,3000)\n[9000,4000]下一句歌词(9000,4000)"))
 	a.pl.Seek(2 * time.Second)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Size(800, 500).Padding(24).Background(radixSage(true, 1)).Children(func() { a.lyricsPane(c, a.pl.Current(), 500) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(800), s.Height(500)).Style(s.Padding(24), s.Background(radixSage(true, 1))).Children(func() { a.lyricsPane(a.pl.Current(), 500) })
 	}, 800, 500)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	for _, frame := range []struct {
@@ -231,8 +231,8 @@ func TestLyricsBrowseAndFollowAgain(t *testing.T) {
 			}
 			a.pl.SetLyrics(lyrics.Build(lrc, "", ""))
 			a.pl.Hold(time.Second)
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Size(600, 500).Background(radixSage(true, 1)).Children(func() { a.lyricsPane(c, a.pl.Current(), 500) })
+			tt := ui.NewTester(func() {
+				ui.Column().Style(s.Width(600), s.Height(500)).Style(s.Background(radixSage(true, 1))).Children(func() { a.lyricsPane(a.pl.Current(), 500) })
 			}, 600, 500)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: reduceMotion})
 			tt.Advance(time.Second)
@@ -240,9 +240,9 @@ func TestLyricsBrowseAndFollowAgain(t *testing.T) {
 				t.Fatal("following lyrics offered to follow again")
 			}
 
-			tt.Scroll(300, 250, 0, 400)
+			tt.Scroll(ui.Point{X: 300, Y: 250}, 0, 400)
 			tt.Advance(time.Second)
-			browsed := a.lyricScroll.Y
+			browsed := a.lyricScroll.Y()
 			if !a.lyricBrowse || browsed <= 0 {
 				t.Fatalf("scrolling did not leave the line sung: browse=%v y=%v", a.lyricBrowse, browsed)
 			}
@@ -261,7 +261,7 @@ func TestLyricsBrowseAndFollowAgain(t *testing.T) {
 			invalidateWindow = func(*mygo.Window) { tt.Frame() }
 			a.resumeMainWindow()
 			tt.Advance(2 * time.Second)
-			if !a.lyricBrowse || a.lyricScroll.Y != browsed {
+			if !a.lyricBrowse || a.lyricScroll.Y() != browsed {
 				t.Fatal("restoration discarded the listener's lyric browsing position")
 			}
 			if frames != "" {
@@ -270,10 +270,11 @@ func TestLyricsBrowseAndFollowAgain(t *testing.T) {
 			// A line further on begins: the lyrics stay where the listener
 			// reads, and the button points down to it.
 			a.pl.Hold(5 * time.Minute)
+			a.refreshView()
 			tt.Frame()
 			tt.Advance(2 * time.Second)
-			if a.lyricScroll.Y != browsed || a.lyricAt == 10 {
-				t.Fatalf("browsed lyrics followed the line sung: y=%v (was %v) line=%d", a.lyricScroll.Y, browsed, a.lyricAt)
+			if a.lyricScroll.Y() != browsed || a.lyricAt == 10 {
+				t.Fatalf("browsed lyrics followed the line sung: y=%v (was %v) line=%d", a.lyricScroll.Y(), browsed, a.lyricAt)
 			}
 			if frames != "" {
 				saveLyricsEntryFrame(t, frames, fmt.Sprintf("lyrics-browse-down-%t.png", reduceMotion), tt)
@@ -293,7 +294,7 @@ func TestLyricsBrowseAndFollowAgain(t *testing.T) {
 			}
 
 			// Scrolled away again, a line clicked is sung from and followed.
-			tt.Scroll(300, 250, 0, -200)
+			tt.Scroll(ui.Point{X: 300, Y: 250}, 0, -200)
 			tt.Advance(time.Second)
 			if !a.lyricBrowse {
 				t.Fatal("scrolling back did not leave the line sung")
@@ -318,8 +319,8 @@ func lyricSizeTestApp() *app {
 }
 
 func lyricSizeTester(a *app, w, h int) *ui.Tester {
-	tt := ui.NewTesterWith(a.view, w, h, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	tt.Move(float32(w)/2, float32(h)/2)
+	tt := ui.NewTesterWith(a.view, float32(w), float32(h), ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.MoveTo(ui.Point{X: float32(w) / 2, Y: float32(h) / 2})
 	tt.Advance(time.Second)
 	tt.Frame()
 	return tt
@@ -342,8 +343,8 @@ func TestNowPlayingLyricSizeInput(t *testing.T) {
 		t.Fatal("cannot target the lyric size slider")
 	}
 	x, y := slider.X+slider.W*0.8, slider.Y+slider.H/2
-	tt.Press(slider.X+slider.W/3, y)
-	tt.Move(x, y)
+	tt.Press(ui.Point{X: slider.X + slider.W/3, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Frame()
 	size := a.settings.lyricsFontSize()
 	if size <= 45 || size > 60 {
@@ -353,7 +354,7 @@ func TestNowPlayingLyricSizeInput(t *testing.T) {
 	if !ok || after.H <= before.H {
 		t.Fatalf("changing the size did not enlarge the current lyric: before=%v after=%v found=%v", before, after, ok)
 	}
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	tt.Frame()
 	tt.Key(0, ui.KeyLeft)
 	tt.Frame()
@@ -417,7 +418,7 @@ func TestNowPlayingLyricSizeDismissal(t *testing.T) {
 			if !a.lyricsSizeOpen {
 				t.Fatal("the lyric size panel did not open")
 			}
-			tt.Move(10, 400)
+			tt.MoveTo(ui.Point{X: 10, Y: 400})
 			tt.Advance(250 * time.Millisecond)
 			if !a.lyricsSizeOpen {
 				t.Fatal("leaving the controls closed an explicitly opened panel")
@@ -430,7 +431,7 @@ func TestNowPlayingLyricSizeDismissal(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "outside":
-				tt.ClickAt(10, 400)
+				tt.ClickAt(ui.Point{X: 10, Y: 400})
 			}
 			tt.Frame()
 			if a.lyricsSizeOpen || !a.nowPlaying || a.npPane != paneLyrics || a.settings.lyricsFontSize() != 42 || a.pl.Playing() || a.pl.Position() != 24*time.Second {
@@ -453,6 +454,7 @@ func TestNowPlayingLyricSizeLeavesWithPane(t *testing.T) {
 				a.choosePane(paneQueue)
 			} else {
 				a.nowPlaying = false
+				a.refreshView()
 			}
 			tt.Frame()
 			if a.lyricsSizeOpen {

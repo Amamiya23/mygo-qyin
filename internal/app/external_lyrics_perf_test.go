@@ -29,16 +29,13 @@ func externalLyricsBenchmarkContent() desktopLyricContent {
 func BenchmarkExternalLyricsDesktopTimedLayout(b *testing.B) {
 	content := externalLyricsBenchmarkContent()
 	position := time.Second
-	var layout desktopLyricLayouts
-	tt := ui.NewTester(func(c *ui.Context) {
-		layout = desktopLyricsLayouts(c, content, position, 36, 700, radixPaper)
-	}, 760, 200)
-	tt.Frame()
+	var cache externalLyricLayoutCache
+	layout := cache.desktopLayoutsDefault(content, position, 36, 700, radixPaper)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		position = time.Second + time.Duration(i%200)*40*time.Millisecond
-		tt.Frame()
+		layout = cache.desktopLayoutsDefault(content, position, 36, 700, radixPaper)
 	}
 	if layout.text == nil {
 		b.Fatal("missing desktop lyric layout")
@@ -49,23 +46,20 @@ func BenchmarkExternalLyricsDesktopTimedLayout(b *testing.B) {
 func BenchmarkExternalLyricsTaskbarTimedCompactLayout(b *testing.B) {
 	content := externalLyricsBenchmarkContent()
 	position := time.Second
-	var layout taskbarLyricLayout
-	tt := ui.NewTester(func(c *ui.Context) {
-		layout = makeTaskbarLyricLayout(c, content, position, true, 28)
-	}, 360, 28)
-	tt.Frame()
+	var cache externalLyricLayoutCache
+	layout := cache.taskbarLayoutDefault(content, position, true, 28)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		position = time.Second + time.Duration(i%200)*40*time.Millisecond
-		tt.Frame()
+		layout = cache.taskbarLayoutDefault(content, position, true, 28)
 	}
 	if layout.text == nil {
 		b.Fatal("missing taskbar lyric layout")
 	}
 }
 
-// Paused, hidden, inter-word-gap and completed lyrics do not keep rebuilding themselves.
+// Paused, hidden, inter-word-gap and completed lyrics do not keep painting themselves.
 func TestDesktopLyricsFrameBudget(t *testing.T) {
 	for _, mode := range []string{"paused", "hidden", "lrc", "gap", "interlude", "outro", "timed"} {
 		t.Run(mode, func(t *testing.T) {
@@ -90,19 +84,19 @@ func TestDesktopLyricsFrameBudget(t *testing.T) {
 			if mode == "hidden" {
 				a.settings.DesktopLyrics = false
 			}
-			builds := 0
-			tt := ui.NewTester(func(c *ui.Context) { builds++; d.view(c) }, 760, 180)
+
+			tt := ui.NewTester(d.view, 760, 180)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 			tt.Frame()
-			before := builds
+			before := tt.Stats().Frames
 			tt.Advance(500 * time.Millisecond)
-			got := builds - before
+			got := tt.Stats().Frames - before
 			if mode == "timed" {
 				if got < 10 || got > 15 {
-					t.Fatalf("active words rebuilt %d times in 500ms, want about 12", got)
+					t.Fatalf("active words painted %d times in 500ms, want about 12", got)
 				}
 			} else if got != 0 {
-				t.Fatalf("%s lyrics rebuilt %d times while unchanged", mode, got)
+				t.Fatalf("%s lyrics painted %d times while unchanged", mode, got)
 			}
 		})
 	}
@@ -111,24 +105,26 @@ func TestDesktopLyricsFrameBudget(t *testing.T) {
 // A sentence change requests a bounded burst of frames and becomes idle after both layers settle.
 func TestDesktopLyricsTransitionFrameBudget(t *testing.T) {
 	var state desktopLyricViewState
-	started, builds := false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		builds++
-		if !started {
-			state.changed, started = c.Now(), true
-		}
-		state.blend(c)
+	updates := 0
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		state.changed = c.Now()
+		revision := ui.NewSignal(uint64(0))
+		watchExternalLyrics(c, func() { revision.Get() }, func() time.Duration {
+			updates++
+			return state.nextFrame(c.Now(), 0)
+		})
 	}, 100, 100)
 	tt.Frame()
-	before := builds
+	before := updates
 	tt.Advance(desktopLyricsFade + 40*time.Millisecond)
-	if got := builds - before; got < 12 || got > 18 {
-		t.Fatalf("sentence transition rebuilt %d times, want a short 60 Hz burst", got)
+	if got := updates - before; got < 12 || got > 18 {
+		t.Fatalf("sentence transition updated %d times, want a short 60 Hz burst", got)
 	}
-	before = builds
+	before = updates
 	tt.Advance(time.Second)
-	if builds != before {
-		t.Fatalf("settled transition kept requesting frames: %d", builds-before)
+	if updates != before {
+		t.Fatalf("settled transition kept requesting frames: %d", updates-before)
 	}
 }
 
@@ -157,19 +153,19 @@ func TestDesktopLyricsDoubleLineFrameBudget(t *testing.T) {
 			} else {
 				a.pl.Hold(position)
 			}
-			builds := 0
-			tt := ui.NewTester(func(c *ui.Context) { builds++; d.view(c) }, 760, 240)
+
+			tt := ui.NewTester(d.view, 760, 240)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 			tt.Frame()
-			before := builds
+			before := tt.Stats().Frames
 			tt.Advance(500 * time.Millisecond)
-			got := builds - before
+			got := tt.Stats().Frames - before
 			if mode == "timed" {
 				if got < 10 || got > 15 {
-					t.Fatalf("double-line word highlighting rebuilt %d times, want about 12", got)
+					t.Fatalf("double-line word highlighting painted %d times, want about 12", got)
 				}
 			} else if got != 0 {
-				t.Fatalf("%s preview kept rebuilding: %d", mode, got)
+				t.Fatalf("%s preview kept painting: %d", mode, got)
 			}
 		})
 	}
@@ -229,18 +225,18 @@ func TestTaskbarLyricsFrameBudget(t *testing.T) {
 			if mode == "missing" {
 				a.pl.SetLyrics(nil)
 			}
-			builds := 0
-			tt := ui.NewTester(func(c *ui.Context) { builds++; d.view(c) }, 160, 42)
+
+			tt := ui.NewTester(d.view, 160, 42)
 			tt.Frame()
-			before := builds
+			before := tt.Stats().Frames
 			tt.Advance(500 * time.Millisecond)
-			got := builds - before
+			got := tt.Stats().Frames - before
 			if mode == "timed" || mode == "lrc-long" || mode == "lrc-translation" || mode == "preview-active-long" || mode == "preview-row2-timed" {
 				if got < 10 || got > 15 {
-					t.Fatalf("%s rebuilt %d times in 500ms, want about 12", mode, got)
+					t.Fatalf("%s painted %d times in 500ms, want about 12", mode, got)
 				}
 			} else if got != 0 {
-				t.Fatalf("%s taskbar lyrics rebuilt %d times while unchanged", mode, got)
+				t.Fatalf("%s taskbar lyrics painted %d times while unchanged", mode, got)
 			}
 		})
 	}
@@ -258,36 +254,36 @@ func TestTaskbarLyricsControlsFrameBudget(t *testing.T) {
 			if mode == "hidden" {
 				d.hide()
 			}
-			builds := 0
-			tt := ui.NewTester(func(c *ui.Context) { builds++; d.controlsView(c) }, taskbarControlsWidth, taskbarControlsHeight)
-			tt.Move(-10, -10)
+
+			tt := ui.NewTester(d.controlsView, float32(taskbarControlsWidth), float32(taskbarControlsHeight))
+			tt.MoveTo(ui.Point{X: -10, Y: -10})
 			tt.Frame()
 			tt.Advance(time.Second)
-			before := builds
+			before := tt.Stats().Frames
 			tt.Advance(time.Second)
-			if builds != before {
-				t.Fatalf("%s taskbar controls kept rebuilding: %d extra frames", mode, builds-before)
+			if tt.Stats().Frames != before {
+				t.Fatalf("%s taskbar controls kept painting: %d extra frames", mode, tt.Stats().Frames-before)
 			}
 		})
 	}
 }
 
-// A ready taskbar cover must not introduce an artwork fade or keep paused lyrics rebuilding.
+// A ready taskbar cover must not introduce an artwork fade or keep paused lyrics painting.
 func TestTaskbarLyricsReadyCoverFrameBudget(t *testing.T) {
 	a, d := taskbarLyricsViewFixture()
 	track := *a.pl.Current()
 	track.Album.PicURL = "https://example.invalid/taskbar-paused-cover.jpg"
 	a.pl.Cue([]qqmusic.Track{track})
 	a.art.add(qqmusic.Sized(track.Album.PicURL, 96), &artwork{bmp: taskbarCoverBitmap(color.RGBA{R: 255, A: 255})})
-	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) { builds++; d.view(c) }, 280, 42)
+
+	tt := ui.NewTester(d.view, 280, 42)
 	tt.Frame()
 	if red, _ := taskbarCoverColors(tt.Image()); red == 0 {
 		t.Fatal("fixture did not paint the ready cover")
 	}
-	before := builds
+	before := tt.Stats().Frames
 	tt.Advance(time.Second)
-	if builds != before {
-		t.Fatalf("paused cover kept rebuilding: %d extra frames", builds-before)
+	if tt.Stats().Frames != before {
+		t.Fatalf("paused cover kept painting: %d extra frames", tt.Stats().Frames-before)
 	}
 }

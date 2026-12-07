@@ -1,0 +1,18 @@
+diff --git a/ui/colorpicker.go b/ui/colorpicker.go
+index 04e1268..8a7fcb8 100644
+--- a/ui/colorpicker.go
++++ b/ui/colorpicker.go
+@@ -83,9 +83,10 @@ var swatches = [...]struct {
+ 	name  string
+ 	color string
+ }{
+-	{"red", "#ef4444"}, {"orange", "#f97316"}, {"yellow", "#eab308"}, {"green", "#22c55e"},
+-	{"teal", "#14b8a6"}, {"blue", "#3b82f6"}, {"indigo", "#6366f1"}, {"purple", "#a855f7"},
+-	{"pink", "#ec4899"}, {"brown", "#92400e"}, {"gray", "#71717a"}, {"black", "#000000"},
++	// Radix Colors step 9; black is the overlay scale endpoint.
++	{"red", "#e5484d"}, {"orange", "#f76b15"}, {"yellow", "#ffe629"}, {"green", "#30a46c"},
++	{"teal", "#12a594"}, {"blue", "#0090ff"}, {"indigo", "#3e63dd"}, {"purple", "#8e4ec6"},
++	{"pink", "#d6409f"}, {"brown", "#ad7f58"}, {"gray", "#8d8d8d"}, {"black", "#000000"},
+ }
+ 
+ // colorLook is the look of color pickers and wells, made as the first of them is

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/player"
@@ -15,40 +16,50 @@ import (
 var pickCacheDirectory = mygo.Dialog.Open
 
 // cacheDirectoryRow shows the actual song directory and its picker.
-func (a *app) cacheDirectoryRow(c *ui.Context) {
-	p := paletteFor(c.Theme())
-	path := "默认目录"
-	if cache := a.pl.Cache; cache != nil {
-		path = cache.Directory()
+func (a *app) cacheDirectoryRow() {
+	type directoryState struct {
+		path, issue             string
+		pending, custom, moving bool
 	}
-	if pending := a.settings.PendingCacheDir; pending != nil {
-		path = "默认目录"
-		if *pending != "" {
-			path = filepath.Join(*pending, "Lilt", "songs")
+	ui.DynamicOn(func() directoryState {
+		a.viewRevision()
+		state := directoryState{path: "默认目录", issue: a.cacheDirError, custom: a.settings.CacheDir != "", moving: a.cacheMoving}
+		if cache := a.pl.Cache; cache != nil {
+			state.path = cache.Directory()
 		}
-	}
-	ui.Row(c).Padding(12, 16).Gap(16).AlignItems(ui.Center).MinHeight(48).Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, "缓存目录").FontSize(13.5).FontWeight(500)
-			ui.Text(c, path).FontSize(12).TextColor(p.muted).SingleLine().Tooltip(path)
-			if a.settings.PendingCacheDir != nil {
-				ui.Text(c, "重启后迁移并生效").FontSize(12).TextColor(p.muted)
+		if pending := a.settings.PendingCacheDir; pending != nil {
+			state.pending, state.path = true, "默认目录"
+			if *pending != "" {
+				state.path = filepath.Join(*pending, "Lilt", "songs")
 			}
-			if a.cacheDirError != "" {
-				ui.Text(c, a.cacheDirError).FontSize(12).TextColor(radixRed(c.Theme().Dark, 11)).LineHeight(1.4)
-			}
-		})
-		ui.Row(c).Gap(8).Children(func() {
-			if a.settings.PendingCacheDir != nil {
-				ui.Button(c.Key("cancel-cache-dir"), "取消更改").Label("取消缓存目录更改").Disabled(a.cacheMoving).OnClick(func() {
-					a.changeCacheDirectory(a.settings.CacheDir)
-				})
-			} else if a.settings.CacheDir != "" {
-				ui.Button(c.Key("default-cache-dir"), "恢复默认").Label("恢复默认缓存目录").Disabled(a.cacheMoving).OnClick(func() {
-					a.changeCacheDirectory("")
-				})
-			}
-			ui.Button(c.Key("cache-dir"), "更改").Label("更改缓存目录").Disabled(a.cacheMoving).OnClick(a.chooseCacheDirectory)
+		}
+		return state
+	}, func(state directoryState) {
+		c := ui.Current()
+		p := paletteFor(c.Theme())
+		ui.Row().Style(style.Padding(12, 16), style.Gap(16), style.Align(style.Center), style.MinHeight(48)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+				ui.Text("缓存目录").Style(style.FontSize(13.5), style.FontWeight(500))
+				ui.Text(state.path).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true)).Tooltip(state.path)
+				if state.pending {
+					ui.Text("重启后迁移并生效").Style(style.FontSize(12), style.TextColor(p.muted))
+				}
+				if state.issue != "" {
+					ui.Text(state.issue).Style(style.FontSize(12), style.TextColor(radixRed(p.dark, 11)), style.LineHeight(1.4))
+				}
+			})
+			ui.Row().Style(style.Gap(8)).Children(func() {
+				if state.pending {
+					ui.Button("取消更改").Key("cancel-cache-dir").Label("取消缓存目录更改").Disabled(state.moving).OnClick(a.action(func() {
+						a.changeCacheDirectory(a.settings.CacheDir)
+					}))
+				} else if state.custom {
+					ui.Button("恢复默认").Key("default-cache-dir").Label("恢复默认缓存目录").Disabled(state.moving).OnClick(a.action(func() {
+						a.changeCacheDirectory("")
+					}))
+				}
+				ui.Button("更改").Key("cache-dir").Label("更改缓存目录").Disabled(state.moving).OnClick(a.action(a.chooseCacheDirectory))
+			})
 		})
 	})
 }

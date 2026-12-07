@@ -33,15 +33,15 @@ func TestGuestAccountMenuLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.accountOpen || a.login.open || len(asked) != 0 {
+	if !a.accountMenuOpen().Peek() || a.login.open || len(asked) != 0 {
 		t.Fatal("opening the account menu started login")
 	}
-	if !tt.Focused("登录 QQ 音乐") {
-		t.Fatal("the guest menu did not focus its login action")
+	if tt.Focused("登录 QQ 音乐") {
+		t.Fatal("opening the guest menu with the mouse focused its login action")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.accountOpen {
+	if a.accountMenuOpen().Peek() {
 		t.Fatal("Escape left the guest menu open")
 	}
 	if err := tt.Click("账户"); err != nil {
@@ -52,7 +52,7 @@ func TestGuestAccountMenuLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.accountOpen || !a.login.open {
+	if a.accountMenuOpen().Peek() || !a.login.open {
 		t.Fatal("login did not replace the guest menu")
 	}
 	wait(t, asked, "the guest login QR")
@@ -76,7 +76,7 @@ func TestSidebarSettingsPage(t *testing.T) {
 					t.Fatal(err)
 				}
 				tt.Frame()
-				if a.route.page != pageSettings || a.settingsWin != nil || a.accountOpen || a.login.open {
+				if a.route.page != pageSettings || a.settingsWin != nil || a.accountMenuOpen().Peek() || a.login.open {
 					t.Fatalf("settings did not open in the main window: route %+v", a.route)
 				}
 				if len(a.history) != 1 {
@@ -110,12 +110,12 @@ func TestSettingsNavigationRestoresScroll(t *testing.T) {
 	a.open(route{page: pageCharts})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	tt.Scroll(1000, 550, 0, 600)
+	tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 600)
 	tt.Frame()
 	card, cardAt := visibleNavigationItem(t, tt, cards)
 	a.openSettings()
 	tt.Frame()
-	tt.Scroll(1000, 550, 0, 500)
+	tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 500)
 	tt.Frame()
 	control, controlAt := visibleNavigationItem(t, tt, []string{"更改缓存目录", "选择进度条特效", "选择动态背景"})
 	for range 2 {
@@ -174,16 +174,16 @@ func TestSettingsFeedbackOpensIssues(t *testing.T) {
 	a.route = route{page: pageSettings}
 	for _, host := range []struct {
 		name  string
-		view  func(*ui.Context)
+		view  func()
 		width int
 	}{
 		{"main page", a.view, 1180},
 		{"settings window", a.settingsView, 560},
 	} {
 		t.Run(host.name, func(t *testing.T) {
-			tt := ui.NewTester(host.view, host.width, 720)
+			tt := ui.NewTester(host.view, float32(host.width), 720)
 			tt.Frame()
-			tt.Scroll(float32(host.width)/2, 550, 0, 2000)
+			tt.Scroll(ui.Point{X: float32(host.width) / 2, Y: 550}, 0, 2000)
 			tt.Frame()
 			if err := tt.Click("打开问题反馈"); err != nil {
 				t.Fatal(err)
@@ -230,12 +230,12 @@ func TestSettingsPageFrames(t *testing.T) {
 			a.tray = &mygo.Tray{}
 			a.pl.Cue([]qqmusic.Track{{ID: 1, Name: "宝船", Artists: []qqmusic.Artist{{Name: "DOUDOU"}}, Duration: 200000}})
 			a.open(route{page: pageSettings})
-			tt := ui.NewTester(a.view, width, 780)
+			tt := ui.NewTester(a.view, float32(width), 780)
 			tt.SetDark(dark)
 			tt.Frame()
 			for _, bottom := range []bool{false, true} {
 				if bottom {
-					tt.Scroll(float32(width-100), 550, 0, 2000)
+					tt.Scroll(ui.Point{X: float32(width - 100), Y: 550}, 0, 2000)
 					tt.Frame()
 				}
 				name := fmt.Sprintf("settings-page-%d-dark-%t-bottom-%t.png", width, dark, bottom)

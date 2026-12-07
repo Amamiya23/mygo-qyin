@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/lyrics"
@@ -81,10 +82,11 @@ func TestDesktopLyricsBoundsRecovery(t *testing.T) {
 }
 
 func desktopLyricsEntryTester(a *app) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
+	return ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.playerBar(c)
-	}, 880, int(playerBarHeight))
+		a.playerBar()
+	}, 880, float32(playerBarHeight))
 }
 
 func readDesktopLyricsEntrySettings(t *testing.T, a *app) settings {
@@ -337,7 +339,7 @@ func TestDesktopLyricsLineSettings(t *testing.T) {
 	tt := ui.NewTester(a.settingsView, 560, 2000)
 	lyricView := ui.NewTester(d.view, 760, 240)
 	lyricView.SetPreferences(ui.Preferences{ReduceMotion: true})
-	lyricView.Move(-10, -10)
+	lyricView.MoveTo(ui.Point{X: -10, Y: -10})
 	lyricView.Frame()
 	tt.Frame()
 	for _, choice := range []struct {
@@ -399,7 +401,7 @@ func TestDesktopLyricsColorSettings(t *testing.T) {
 	tt := ui.NewTester(a.settingsView, 560, 2000)
 	tt.SetLocale("en")
 	tt.Frame()
-	check := func(want ui.Color) {
+	check := func(want style.Color) {
 		t.Helper()
 		restored := readDesktopLyricsEntrySettings(t, a)
 		if got := a.settings.desktopLyricsColor(); got != want {
@@ -413,7 +415,7 @@ func TestDesktopLyricsColorSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	check(ui.Hex("#b1f1cb"))
+	check(style.Hex("#b1f1cb"))
 	for i, value := range []string{"#9ab8d6", "#b7a1c980", "#648fba"} {
 		switch i {
 		case 0:
@@ -432,10 +434,10 @@ func TestDesktopLyricsColorSettings(t *testing.T) {
 		tt.Key(ui.Cmd, ui.KeyA)
 		tt.Type(value)
 		tt.Frame()
-		check(ui.Hex(value))
+		check(style.Hex(value))
 		tt.Key(0, ui.KeyEscape)
 		tt.Frame()
-		check(ui.Hex(value))
+		check(style.Hex(value))
 	}
 	if err := tt.Click("自定义桌面歌词颜色"); err != nil {
 		t.Fatal(err)
@@ -444,7 +446,7 @@ func TestDesktopLyricsColorSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	check(ui.Hex("#ffffff"))
+	check(style.Hex("#ffffff"))
 }
 
 // Export the settings row and open picker at narrow widths for visual inspection in both themes.
@@ -461,7 +463,7 @@ func TestDesktopLyricsColorFrames(t *testing.T) {
 			a := newTestApp()
 			a.settings = defaultSettings()
 			a.settings.DesktopLyricsColor = radixGreenDark[11]
-			tt := ui.NewTester(a.settingsView, width, 1100)
+			tt := ui.NewTester(a.settingsView, float32(width), 1100)
 			tt.SetLocale("zh-CN")
 			tt.SetDark(dark)
 			tt.Frame()
@@ -470,7 +472,7 @@ func TestDesktopLyricsColorFrames(t *testing.T) {
 			if err := tt.Click("自定义桌面歌词颜色"); err != nil {
 				t.Fatal(err)
 			}
-			tt.Move(-10, -10)
+			tt.MoveTo(ui.Point{X: -10, Y: -10})
 			tt.Advance(200 * time.Millisecond)
 			saveLyricsEntryFrame(t, dir, prefix+"-picker.png", tt)
 		}
@@ -487,10 +489,10 @@ func TestDesktopLyricsColorParsing(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		value string
-		want  ui.Color
+		want  style.Color
 	}{
-		{"#9Ab8D6", ui.RGB(0x9a, 0xb8, 0xd6)},
-		{"  9ab8d680  ", ui.Color{R: 0x9a, G: 0xb8, B: 0xd6, A: 0x80}},
+		{"#9Ab8D6", style.RGB(0x9a, 0xb8, 0xd6)},
+		{"  9ab8d680  ", style.Hex("#9ab8d680")},
 	} {
 		s := settings{DesktopLyricsColor: tc.value}
 		if got := s.desktopLyricsColor(); got != tc.want {
@@ -521,11 +523,11 @@ func TestDesktopLyricsColorTransparency(t *testing.T) {
 	if !visible() {
 		t.Fatal("fixture has no visible lyrics")
 	}
-	a.setDesktopLyricsColor(ui.Hex("#b1f1cb00"))
+	a.setDesktopLyricsColor(style.Hex("#b1f1cb00"))
 	if visible() {
 		t.Fatal("fully transparent lyrics retained text or outlines")
 	}
-	a.setDesktopLyricsColor(ui.Hex("#b1f1cb"))
+	a.setDesktopLyricsColor(style.Hex("#b1f1cb"))
 	if !visible() {
 		t.Fatal("restoring opacity did not reveal the lyrics")
 	}
@@ -533,7 +535,7 @@ func TestDesktopLyricsColorTransparency(t *testing.T) {
 
 // Colored words fade from white to the selected color without dimming, while the original white keeps its brightness ramp.
 func TestDesktopLyricsColorProgress(t *testing.T) {
-	for _, color := range []ui.Color{ui.Hex(radixGreenDark[11]), ui.Hex("#314159")} {
+	for _, color := range []style.Color{style.Hex(radixGreenDark[11]), style.Hex("#314159")} {
 		for _, progress := range []float32{0, 0.5, 1} {
 			got := desktopLyricWordColor(color, progress)
 			if got.A != radixWhite(12).A {

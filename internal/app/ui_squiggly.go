@@ -3,6 +3,7 @@ package app
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,7 +14,7 @@ const (
 
 // drawSquiggly keeps the unplayed track straight and replaces only the
 // played track with a flowing sine, easing its height to zero at the head.
-func drawSquiggly(p *ui.Painter, r ui.Rect, head, thick, shown float32, track, fill ui.Color) {
+func drawSquiggly(p *ui.Painter, r ui.Rect, head, thick, shown float32, track, fill s.Color) {
 	cy := r.Y + r.H/2
 	p.Fill(ui.Rect{X: head, Y: cy - thick/2, W: r.X + r.W - head, H: thick}, track, thick/2)
 	width := head - r.X

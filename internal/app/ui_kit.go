@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/player"
@@ -13,17 +14,17 @@ import (
 // palette holds the app's colors, for the light and the dark appearance.
 type palette struct {
 	dark      bool
-	bg        ui.Color // the content's background
-	sidebar   ui.Color // under the sidebar where no material shows
-	text      ui.Color
-	muted     ui.Color
-	faint     ui.Color
-	hairline  ui.Color
-	hover     ui.Color
-	press     ui.Color
-	accent    ui.Color
-	onAccent  ui.Color
-	cardShade ui.Color
+	bg        style.Color // the content's background
+	sidebar   style.Color // under the sidebar where no material shows
+	text      style.Color
+	muted     style.Color
+	faint     style.Color
+	hairline  style.Color
+	hover     style.Color
+	press     style.Color
+	accent    style.Color
+	onAccent  style.Color
+	cardShade style.Color
 }
 
 func paletteFor(t *ui.Theme) palette {
@@ -49,39 +50,50 @@ func paletteFor(t *ui.Theme) palette {
 
 // iconButton is a borderless button showing an icon, which a soft circle
 // marks under the pointer and which gives a little as it is pressed.
-func iconButton(c *ui.Context, icon *ui.SVG, size float32, color ui.Color, label string, surface ...buttonSurface) ui.Element {
-	b := roundButton(c, size, color, label, surface...)
-	b.Children(func() { ui.Icon(c, icon).Size(size, size) })
+func iconButton(icon *ui.SVG, size float32, color style.Color, label string, surface ...buttonSurface) ui.Element {
+	b := roundButton(size, color, label, surface...)
+	b.Children(func() { ui.Icon(icon).Style(style.Width(size), style.Height(size)) })
 	return b
 }
 
 // playButton is the icon button that plays and pauses, its icon turning
 // from one into the other.
-func playButton(c *ui.Context, playing bool, size float32, color ui.Color, surface ...buttonSurface) ui.Element {
-	b := roundButton(c, size, color, "播放/暂停", surface...)
-	b.Children(func() { playPause(c, b, playing, size) })
+func playButton(playing bool, size float32, color style.Color, surface ...buttonSurface) ui.Element {
+	return playButtonFor(func() bool { return playing }, size, color, surface...)
+}
+
+func playButtonFor(playing func() bool, size float32, color style.Color, surface ...buttonSurface) ui.Element {
+	b := roundButton(size, color, "播放/暂停", surface...)
+	b.Children(func() { playPauseState(playing, size) })
 	return b
 }
 
 // playPause draws the icon of b, a button that plays and pauses: as it
 // goes from one to the other, the icon going shrinks and fades as the one
 // coming grows in, with a little spring.
-func playPause(c *ui.Context, b ui.Element, playing bool, size float32) {
-	to := float32(0)
-	if playing {
-		to = 1
-	}
-	v := b.AnimateTo("playing", to, ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.3}})
-	ui.Box(c).Size(size, size).Children(func() {
-		for _, icon := range []struct {
-			svg   *ui.SVG
-			shown float32
-		}{{iconPlay, 1 - v}, {iconPause, v}} {
-			if icon.shown <= 0.01 {
-				continue
+func playPause(_ ui.Element, playing bool, size float32) {
+	playPauseState(func() bool { return playing }, size)
+}
+
+func playPauseState(playing func() bool, size float32) {
+	v := ui.AnimateTo(func() float32 {
+		if playing() {
+			return 1
+		}
+		return 0
+	}, ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.3}})
+	ui.Box().Style(style.Width(size), style.Height(size)).Children(func() {
+		for i, icon := range []*ui.SVG{iconPlay, iconPause} {
+			shown := func() float32 {
+				value := min(max(v.Get(), 0), 1)
+				if i == 0 {
+					return 1 - value
+				}
+				return value
 			}
-			s := 0.4 + 0.6*icon.shown
-			ui.Icon(c, icon.svg).Absolute().Top(0).Left(0).Size(size, size).Scale(s, s).Opacity(min(icon.shown, 1))
+			ui.Icon(icon).Style(style.Position(style.Absolute), style.Top(0), style.Left(0),
+				style.Width(size), style.Height(size), ui.LiveOpacity(shown),
+				style.Scale(func() float32 { return 0.4 + 0.6*shown() }))
 		}
 	})
 }
@@ -98,23 +110,14 @@ const (
 
 // mediaFeedback gives controls a translucent hover and press over artwork.
 // Brightening alpha preserves the hue of liked hearts and active modes.
-func mediaFeedback(b ui.Element, color ui.Color) ui.Element {
-	bg, fg := ui.Transparent, color
-	pose := ui.Pose{}
-	if b.Hovered() || b.FocusVisible() {
-		bg, fg = radixWhite(2), color.Alpha(1)
-	}
-	if b.Pressed() {
-		bg, fg, pose.Scale = radixWhite(3), color.Alpha(1), 0.94
-	}
-	motion := ui.Animation{Duration: 140 * time.Millisecond}
-	return b.Background(b.AnimateColor("bg", bg, motion)).
-		TextColor(b.AnimateColor("fg", fg, motion)).AnimatePose(pose, motion)
+func mediaFeedback(b ui.Element, color style.Color) ui.Element {
+	return buttonFeedback(b, color, color.Alpha(1), radixWhite(2), radixWhite(3), 0.94, false)
 }
 
 // playerFeedback layers neutral gray over the frosted bar so its underlying
 // tint stays visible. Playback state colors stay on their icons.
-func playerFeedback(c *ui.Context, b ui.Element, color ui.Color, surface buttonSurface) ui.Element {
+func playerFeedback(b ui.Element, color style.Color, surface buttonSurface) ui.Element {
+	c := ui.Current()
 	dark := c.Theme().Dark
 	hoverFill, pressFill := radixInk.Alpha(0.07), radixInk.Alpha(0.11)
 	if dark {
@@ -124,88 +127,80 @@ func playerFeedback(c *ui.Context, b ui.Element, color ui.Color, surface buttonS
 	if strong == radixSage(dark, 11) {
 		strong = radixSage(dark, 12)
 	}
-	selected := surface == playerSelectedSurface
-	bg, fg := ui.Transparent, color
+	return buttonFeedback(b, color, strong, hoverFill, pressFill, 0.97, surface == playerSelectedSurface)
+}
+
+func buttonFeedback(b ui.Element, color, strong, hoverFill, pressFill style.Color, scale float32, selected bool) ui.Element {
+	hover := style.Of(style.Background(hoverFill), style.TextColor(strong))
+	resting := style.Of(style.Background(style.Transparent), style.TextColor(color))
 	if selected {
-		bg, fg = hoverFill, strong
+		resting = hover
 	}
-	if b.Hovered() || b.FocusVisible() {
-		bg, fg = hoverFill, strong
-	}
-	pose := ui.Pose{}
-	if b.Pressed() {
-		bg, fg, pose.Scale = pressFill, strong, 0.97
-	}
-	motion := ui.Animation{Duration: 140 * time.Millisecond}
-	return b.Background(b.AnimateColor("bg", bg, motion)).
-		TextColor(b.AnimateColor("fg", fg, motion)).AnimatePose(pose, motion)
+	return b.Style(resting,
+		style.Hover(hover), style.FocusVisible(hover),
+		style.Pressed(style.Background(pressFill), style.TextColor(strong), style.Scale(scale)),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Pose: true}))
 }
 
 // roundButton is the button of iconButton, without its icon.
-func roundButton(c *ui.Context, size float32, color ui.Color, label string, surface ...buttonSurface) ui.Element {
-	b := ui.ButtonBase(c).Size(size+16, size+16).Center().Radius(999).Label(label).TextColor(color)
+func roundButton(size float32, color style.Color, label string, surface ...buttonSurface) ui.Element {
+	c := ui.Current()
+	b := ui.ButtonBase().Style(style.Width(size+16), style.Height(size+16)).Style(style.Align(style.Center), style.Justify(style.Center), style.Radius(999), style.TextColor(color)).Label(label)
 	if len(surface) > 0 {
 		switch surface[0] {
 		case mediaSurface:
 			return mediaFeedback(b, color)
 		case playerSurface, playerSelectedSurface:
-			b.Size(max(32, size+16), max(32, size+16)).Tooltip(label)
-			return playerFeedback(c, b, color, surface[0])
+			b.Style(style.Width(max(32, size+16)), style.Height(max(32, size+16))).Tooltip(label)
+			return playerFeedback(b, color, surface[0])
 		}
 	}
-	bg := ui.Transparent
-	if b.Hovered() {
-		bg = radixSage(c.Theme().Dark, 3)
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-	pose := ui.Pose{}
-	if b.Pressed() {
-		pose.Scale = 0.88
-	}
-	b.AnimatePose(pose, ui.Snappy)
-	return b
+	return b.Style(style.Background(style.Transparent),
+		style.Dynamic(func() style.Attr { return style.Hover(style.Background(radixSage(c.Theme().Dark, 3))) }),
+		style.Pressed(style.Scale(0.88)),
+		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}))
 }
 
 // pillButton is a rounded button with an icon and a label.
-func pillButton(c *ui.Context, icon *ui.SVG, label string, bg, fg ui.Color) ui.Element {
-	b := ui.ButtonBase(c).Height(36).PaddingX(18).Gap(8).Radius(999).AlignItems(ui.Center).TextColor(fg)
-	fill := bg
-	if b.Hovered() {
-		if bg == radixGreen(c.Theme().Dark, 9) {
-			fill = radixGreen(c.Theme().Dark, 10)
-		} else {
-			fill = bg.Mix(radixSage(c.Theme().Dark, 5), 0.2)
-		}
+func pillButton(icon *ui.SVG, label string, bg, fg style.Color) ui.Element {
+	dark := ui.Current().Theme().Dark
+	hover := bg.Mix(radixSage(dark, 5), 0.2)
+	if bg == radixGreen(dark, 9) {
+		hover = radixGreen(dark, 10)
 	}
-	b.Background(b.AnimateColor("bg", fill, ui.Animation{Duration: 120 * time.Millisecond}))
-	pose := ui.Pose{}
-	if b.Pressed() {
-		pose.Scale = 0.96
-	}
-	b.AnimatePose(pose, ui.Snappy)
+	b := ui.ButtonBase().Style(style.Height(36), style.Padding(0, 18, 0, 18), style.Gap(8), style.Radius(999), style.Align(style.Center),
+		style.TextColor(fg), style.Background(bg), style.Hover(style.Background(hover)), style.Pressed(style.Scale(0.96)),
+		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}))
 	b.Children(func() {
 		if icon != nil {
-			ui.Icon(c, icon).Size(14, 14)
+			ui.Icon(icon).Style(style.Width(14), style.Height(14))
 		}
-		ui.Text(c, label).FontSize(14).FontWeight(600).SingleLine()
+		ui.Text(label).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true))
 	})
 	return b
 }
 
 // cover shows an artwork, or a placeholder of the same size while it loads.
-func (a *app) cover(c *ui.Context, url string, px int, size, radius float32) ui.Element {
+func (a *app) cover(url string, px int, size, radius float32) ui.Element {
 	p := a.pal
-	box := ui.Box(c).Size(size, size).Radius(radius).Center()
-	bmp := bitmap(a.art.get(qqmusic.Sized(url, px), artCover))
-	in := artIn(box, bmp)
-	if in < 1 {
-		box.Background(p.hover)
-	}
-	box.Children(func() {
-		if in < 1 {
-			ui.Icon(c, iconNote).Size(size*0.3, size*0.3).TextColor(p.faint).Opacity(1 - in)
+	bmp := ui.NewMemo(func() *ui.Bitmap {
+		a.artRevision()
+		return bitmap(a.art.get(qqmusic.Sized(url, px), artCover))
+	})
+	in := ui.AnimateTo(func() float32 {
+		if bmp.Get() == nil {
+			return 0
 		}
-		artImage(c, bmp, radius, in)
+		return 1
+	}, artFade)
+	box := ui.Box().Style(style.Width(size), style.Height(size), style.Radius(radius),
+		style.Align(style.Center), style.Justify(style.Center),
+		style.Background(func() style.Color { return p.hover.Alpha(1 - in.Get()) }))
+	box.Children(func() {
+		ui.Icon(iconNote).Style(style.Width(size*0.3), style.Height(size*0.3), style.TextColor(p.faint),
+			ui.LiveOpacity(func() float32 { return 1 - in.Get() }))
+		ui.Image(func() ui.ImageSource { return bmp.Get() }).Fit(ui.Cover).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+			style.Radius(radius), ui.LiveOpacity(in))
 	})
 	return box
 }
@@ -232,22 +227,22 @@ var artFade = ui.Animation{Duration: 320 * time.Millisecond}
 // artIn returns how far bmp has faded in on el, the element that shows it
 // or its placeholder: over a moment once it loads while el shows, and at
 // once if it was ready as el first showed.
-func artIn(el ui.Element, bmp *ui.Bitmap) float32 {
+func artIn(_ ui.Element, bmp *ui.Bitmap) float32 {
 	if bmp == nil {
-		return el.Jump("art", 0)
+		return 0
 	}
-	return el.AnimateTo("art", 1, artFade)
+	return 1
 }
 
 // artImage fills its parent with bmp, its corners rounded by radius, as
 // far faded in as in.
-func artImage(c *ui.Context, bmp *ui.Bitmap, radius, in float32) {
+func artImage(bmp *ui.Bitmap, radius, in float32) {
 	if bmp == nil || in <= 0 {
 		return
 	}
-	img := ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Radius(radius)
+	img := ui.Image(bmp).Fit(ui.Cover).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(radius))
 	if in < 1 {
-		img.Opacity(in)
+		img.Style(ui.LiveOpacity(in))
 	}
 }
 
@@ -323,7 +318,7 @@ func (st *barState) group(from, to int) float32 {
 	return s / float32(to-from)
 }
 
-func drawBars(p *ui.Painter, r ui.Rect, st *barState, n int, color ui.Color, minH float32) {
+func drawBars(p *ui.Painter, r ui.Rect, st *barState, n int, color style.Color, minH float32) {
 	gap := r.W / float32(n) * 0.38
 	w := (r.W - gap*float32(n-1)) / float32(n)
 	per := player.Bands / n
@@ -337,28 +332,33 @@ func drawBars(p *ui.Painter, r ui.Rect, st *barState, n int, color ui.Color, min
 	}
 }
 
-// segmented is a segmented control as AppKit draws one: segments of one
-// width in a small gray track, divided by hairlines, the one chosen raised
-// on a capsule that slides to the next as it changes. It reports whether
-// the user chose another.
-func segmented(c *ui.Context, selected *int, labels ...string) bool {
-	t := c.Theme()
+var segmentMotion = ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.08}}
+
+// segmented places equal-width controls over a sliding selection capsule.
+func segmented(selected *int, changed func(), labels ...string) {
+	segmentedWithPosition(selected, changed, nil, labels...)
+}
+
+func segmentedWithPosition(selected *int, changed func(), position *ui.Animated, labels ...string) {
+	t := ui.Current().Theme()
 	const height, inset, radius = 28, 2, 6
 	width := float32(0)
 	for _, l := range labels {
-		w, _ := c.MeasureText(0, ui.Span{Text: l, Size: 13})
-		width = max(width, w+26)
+		width = max(width, ui.ShapeText(l, style.FontSize(13), 0).Width+26)
 	}
 	track, capsule, divider := radixSage(t.Dark, 3), radixSage(t.Dark, 1), radixSage(t.Dark, 6)
 	if t.Dark {
 		capsule = radixSage(true, 5)
 	}
-	before := *selected
-	parts := ui.SegmentedBase(c, selected, len(labels))
-	at := parts.Track.AnimateTo("at", float32(*selected), ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.08}})
+	choice := ui.NewSignal(*selected)
+	parts := ui.SegmentedBase(choice)
+	if position == nil {
+		position = ui.AnimateTo(func() float32 { return float32(choice.Get()) }, segmentMotion)
+	}
 	n := len(labels)
 	dark := t.Dark
-	parts.Track.Height(height).Padding(inset).Radius(radius).Background(track).Draw(func(p *ui.Painter, r ui.Rect) {
+	parts.Group.Style(style.Height(height), style.Padding(inset), style.Radius(radius), style.Background(track)).Draw(func(p *ui.Painter, r ui.Rect) {
+		at := position.Peek()
 		// Hairlines between segments, but beside the capsule.
 		for i := 1; i < n; i++ {
 			if d := float32(i) - at; d > -1 && d < 2 {
@@ -375,14 +375,29 @@ func segmented(c *ui.Context, selected *int, labels ...string) bool {
 		p.Fill(pill, capsule, radius-1)
 	}).Children(func() {
 		for i, l := range labels {
-			seg := parts.Segment(i).Width(width).Height(height - 2*inset).Center().Radius(radius - 1)
-			if seg.Pressed() && i != *selected {
-				seg.Background(divider)
-			}
-			seg.Children(func() { ui.Text(c, l).FontSize(13).TextColor(t.Text).SingleLine() })
+			seg := parts.Segment().Style(style.Width(width), style.Height(height-2*inset),
+				style.Align(style.Center), style.Justify(style.Center), style.Radius(radius-1),
+				style.Dynamic(func() style.Attr {
+					if choice.Get() != i {
+						return style.Pressed(style.Background(divider))
+					}
+					return style.Attr{}
+				}))
+			seg.Children(func() {
+				ui.Text(l).Style(style.FontSize(13), style.TextColor(style.Palette.Text), style.SingleLine(true))
+			})
 		}
 	})
-	return *selected != before
+	ui.Effect(func() {
+		position.Get()
+		parts.Group.Repaint()
+	})
+	ui.Watch(choice.Get, func(value, _ int) {
+		if value != *selected {
+			*selected = value
+			changed()
+		}
+	})
 }
 
 // paged is how a list loaded a page at a time is coming along.
@@ -396,21 +411,25 @@ type paged struct {
 // pageFoot ends a list loaded a page at a time, asking next for the next
 // page once it is within a screen of coming into view: where the last
 // failed, it says so, with a button to try again.
-func (a *app) pageFoot(c *ui.Context, pg *paged, next func()) {
-	foot := ui.Row(c.Key("foot")).Height(56).Gap(12).Center()
+func (a *app) pageFoot(pg *paged, next func()) {
+	foot := ui.Row().Key("foot").Style(style.Height(56), style.Gap(12), style.Align(style.Center), style.Justify(style.Center))
 	foot.Children(func() {
-		switch {
-		case pg.loading:
-			ui.Text(c, "正在加载…").FontSize(12.5).TextColor(a.pal.muted)
-		case pg.err != "":
-			ui.Text(c, pg.err).FontSize(12.5).TextColor(a.pal.muted)
-			if ui.Button(c.Key("retry"), "重试").Clicked() {
-				next()
+		ui.Dynamic(func() {
+			a.viewRevision()
+			switch {
+			case pg.loading:
+				ui.Text("正在加载…").Style(style.FontSize(12.5), style.TextColor(a.pal.muted))
+			case pg.err != "":
+				ui.Text(pg.err).Style(style.FontSize(12.5), style.TextColor(a.pal.muted))
+				ui.Button("重试").Key("retry").OnClick(a.action(next))
 			}
+		})
+	})
+	visible := foot.InView(ui.InViewOptions{})
+	ui.Watch(visible.Get, func(in, _ bool) {
+		if in && pg.more && !pg.loading && pg.err == "" {
+			next()
+			a.refreshView()
 		}
 	})
-	_, h := c.Size()
-	if b := foot.Bounds(); pg.more && !pg.loading && pg.err == "" && b.W > 0 && b.Y < 2*h {
-		next()
-	}
 }

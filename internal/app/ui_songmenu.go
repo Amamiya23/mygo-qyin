@@ -2,6 +2,7 @@ package app
 
 import (
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
@@ -12,8 +13,8 @@ import (
 var copyText = func(text string) error { return mygo.Clipboard.Write(transfer.TextData(text)) }
 
 // songMenu is three dots that open the menu of tr.
-func (a *app) songMenu(c *ui.Context, tr *qqmusic.Track, size float32, color ui.Color, surface ...buttonSurface) ui.Element {
-	b := iconButton(c, iconMore, size, color, "更多", surface...)
+func (a *app) songMenu(tr *qqmusic.Track, size float32, color s.Color, surface ...buttonSurface) ui.Element {
+	b := iconButton(iconMore, size, color, "更多", surface...)
 	b.Menu(a.songItems(tr, 0))
 	return b
 }
@@ -24,13 +25,13 @@ func (a *app) queueSongItems(tr *qqmusic.Track, queueIndex int) func(m *ui.Menu)
 	return func(m *ui.Menu) {
 		base(m)
 		m.Separator()
-		if m.Item("移除歌曲").Chosen() {
+		m.Item("移除歌曲").OnClick(a.action(func() {
 			a.pl.Remove(queueIndex)
 			if a.pl.Current() == nil {
 				a.nowPlaying = false
 				a.queueOpen = false
 			}
-		}
+		}))
 	}
 }
 
@@ -45,21 +46,21 @@ func (a *app) songItems(tr *qqmusic.Track, pid int64) func(m *ui.Menu) {
 			a.programItems(m, tr)
 			return
 		}
-		if m.Item("下一首播放").Disabled(!tr.Playable()).Chosen() {
+		m.Item("下一首播放").Disabled(!tr.Playable()).OnClick(a.action(func() {
 			a.pl.PlayNext(*tr)
 			a.toast = "已设为下一首播放"
-		}
+		}))
 		m.Separator()
-		if m.Item("复制歌名").Chosen() {
+		m.Item("复制歌名").OnClick(a.action(func() {
 			copyText(tr.Name)
-		}
-		if m.Item("复制歌名和歌手").Chosen() {
+		}))
+		m.Item("复制歌名和歌手").OnClick(a.action(func() {
 			copyText(tr.Name + " - " + tr.ArtistNames())
-		}
+		}))
 		m.Separator()
-		if m.Item("复制链接").Chosen() {
+		m.Item("复制链接").OnClick(a.action(func() {
 			copyText(tr.URL())
-		}
+		}))
 		// Its artists' and album's pages, those NetEase has.
 		var artists []qqmusic.Artist
 		for _, ar := range tr.Artists {
@@ -71,20 +72,22 @@ func (a *app) songItems(tr *qqmusic.Track, pid int64) func(m *ui.Menu) {
 			m.Separator()
 		}
 		if len(artists) == 1 {
-			if m.Item("查看歌手").Chosen() {
+			m.Item("查看歌手").OnClick(a.action(func() {
 				a.openArtist(artists[0].ID)
-			}
+			}))
 		} else if len(artists) > 1 {
 			m.Submenu("查看歌手", func(m *ui.Menu) {
 				for _, ar := range artists {
-					if m.Item(ar.Name).Chosen() {
+					m.Item(ar.Name).OnClick(a.action(func() {
 						a.openArtist(ar.ID)
-					}
+					}))
 				}
 			})
 		}
-		if tr.Album.ID != 0 && m.Item("查看专辑").Chosen() {
-			a.openPage(route{page: pageAlbum, id: tr.Album.ID})
+		if tr.Album.ID != 0 {
+			m.Item("查看专辑").OnClick(a.action(func() {
+				a.openPage(route{page: pageAlbum, id: tr.Album.ID})
+			}))
 		}
 		a.playlistItems(m, tr, pid)
 	}
@@ -93,14 +96,14 @@ func (a *app) songItems(tr *qqmusic.Track, pid int64) func(m *ui.Menu) {
 // programItems builds the menu of an episode: copying its title or the
 // link to its page, or opening its podcast's.
 func (a *app) programItems(m *ui.Menu, tr *qqmusic.Track) {
-	if m.Item("复制节目名").Chosen() {
+	m.Item("复制节目名").OnClick(a.action(func() {
 		copyText(tr.Name)
-	}
-	if m.Item("复制链接").Chosen() {
+	}))
+	m.Item("复制链接").OnClick(a.action(func() {
 		copyText(tr.URL())
-	}
+	}))
 	m.Separator()
-	if m.Item("查看播客").Chosen() {
+	m.Item("查看播客").OnClick(a.action(func() {
 		a.openPage(route{page: pagePodcast, id: tr.PodcastID})
-	}
+	}))
 }

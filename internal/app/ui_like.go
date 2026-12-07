@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -34,7 +35,7 @@ type likedAlbumData struct {
 // Each collection keeps its own place when switching tabs or returning from a detail page.
 type likedScrollState struct {
 	songs  listScrollState
-	albums ui.ListState
+	albums listScrollState
 }
 
 func (a *app) isLikedPlaylist(id int64) bool {
@@ -73,18 +74,18 @@ func (a *app) moreLikedAlbums(d *likedAlbumData) {
 	}()
 }
 
-func (a *app) likedPlaylistPage(c *ui.Context, id int64) {
+func (a *app) likedPlaylistPage(id int64) {
 	pl := a.playlists[id]
 	content := route{page: pagePlaylist, id: id}
-	header := func(c *ui.Context) {
-		a.likedCollectionHeader(c, id)
-		ui.Row(c).AlignItems(ui.Center).Gap(12).Margin(0, 0, 18, 0).Children(func() {
+	header := func() {
+		a.likedCollectionHeader(id)
+		ui.Row().Style(s.Align(s.Center), s.Gap(12), s.Margin(0, 0, 18, 0)).Children(func() {
 			tab := a.route.tab
-			if segmented(c.Key("liked-kind"), &tab, "单曲", "专辑") {
+			segmentedWithPosition(&tab, func() {
 				r := a.route
 				r.tab = tab
 				a.show(r)
-			}
+			}, a.collectionTabs, "单曲", "专辑")
 		})
 	}
 	if a.route.tab == 1 {
@@ -93,41 +94,40 @@ func (a *app) likedPlaylistPage(c *ui.Context, id int64) {
 			a.loadLikedAlbums(false)
 			d = a.likedAlbums
 		}
-		a.listPageWithKey(c, content, &a.likedScroll.albums, func() {
-			header(c)
+		a.listPageWithKey(content, &a.likedScroll.albums, func() {
+			header()
 			if d == nil {
 				return
 			}
-			a.albumGrid(c, d.albums)
+			a.albumGrid(d.albums)
 			if !d.page.loaded && d.page.loading {
-				a.playlistCardsSkeleton(c, a.pageShimmer(c), a.columns(c, 156), 156, false)
+				a.playlistCardsSkeleton(a.pageShimmer(), a.columns(156), 156, false)
 				return
 			}
-			a.pageFoot(c, &d.page, func() { a.moreLikedAlbums(d) })
+			a.pageFoot(&d.page, func() { a.moreLikedAlbums(d) })
 			if d.page.loaded && len(d.albums) == 0 {
-				a.empty(c, "暂无收藏专辑")
+				a.empty("暂无收藏专辑")
 			}
 		})
 		return
 	}
 	if pl == nil {
 		if a.loadingPl[id] {
-			a.listPageWithKey(c, content, &a.likedScroll.songs.ListState, func() {
-				a.underTop, a.underBottom = false, true
-				a.trackSkeletonRows(c, a.pageShimmer(c), true, header)
+			a.listPageWithKey(content, &a.likedScroll.songs, func() {
+				a.trackSkeletonRows(a.pageShimmer(), true, header)
 			})
 		} else {
-			a.listPageWithKey(c, content, &a.likedScroll.songs.ListState, func() {
-				header(c)
-				a.centered(c, a.plErr[id], func() { a.loadPlaylist(id, false) })
+			a.listPageWithKey(content, &a.likedScroll.songs, func() {
+				header()
+				a.centered(a.plErr[id], func() { a.loadPlaylist(id, false) })
 			})
 		}
 		return
 	}
-	a.trackRowsWithKey(c, content, &a.likedScroll.songs, pl.Tracks, true, header)
+	a.trackRowsWithKey(content, &a.likedScroll.songs, pl.Tracks, true, header)
 }
 
-func (a *app) likedCollectionHeader(c *ui.Context, id int64) {
+func (a *app) likedCollectionHeader(id int64) {
 	p := a.pal
 	pl := a.playlists[id]
 	loaded := pl != nil
@@ -162,22 +162,22 @@ func (a *app) likedCollectionHeader(c *ui.Context, id int64) {
 			}
 		}
 	}
-	a.collectionHeader(c, pl, "收藏", meta, func() {
+	a.collectionHeader(pl, "收藏", meta, func() {
 		if a.route.tab == 1 {
 			d := a.likedAlbums
-			pillButton(c.Key("refresh-liked-albums"), iconReload, "刷新", p.hover.Over(p.bg), p.text).
+			pillButton(iconReload, "刷新", p.hover.Over(p.bg), p.text).
 				Label("刷新收藏专辑").Disabled(d == nil || d.page.loading).
 				OnClick(func() { a.loadLikedAlbums(true) })
 			return
 		}
-		pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Disabled(!loaded || len(pl.Tracks) == 0).
+		pillButton(iconPlay, "播放", p.accent, p.onAccent).Disabled(!loaded || len(pl.Tracks) == 0).
 			OnClick(func() {
 				if a.pl.Shuffle() {
 					a.pl.ToggleShuffle()
 				}
 				a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
 			})
-		pillButton(c.Key("shuffle"), iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).Disabled(!loaded || len(pl.Tracks) == 0).
+		pillButton(iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).Disabled(!loaded || len(pl.Tracks) == 0).
 			OnClick(func() {
 				if !a.pl.Shuffle() {
 					a.pl.ToggleShuffle()
@@ -209,7 +209,7 @@ func (a *app) albumLikeStatusAnswered(uid int64, d *albumData, liked bool, err e
 	}
 }
 
-func (a *app) albumLikeButton(c *ui.Context, al *qqmusic.AlbumProfile) {
+func (a *app) albumLikeButton(al *qqmusic.AlbumProfile) {
 	d := a.albums[al.ID]
 	if d == nil || al.MID == "" {
 		return
@@ -219,7 +219,7 @@ func (a *app) albumLikeButton(c *ui.Context, al *qqmusic.AlbumProfile) {
 		if d.likeLoading {
 			label = "正在读取专辑收藏状态"
 		}
-		iconButton(c.Key("like-album"), iconReload, 20, a.pal.muted, label).Disabled(d.likeLoading).
+		iconButton(iconReload, 20, a.pal.muted, label).Disabled(d.likeLoading).
 			OnClick(func() { a.loadAlbumLike(d) })
 		return
 	}
@@ -227,7 +227,7 @@ func (a *app) albumLikeButton(c *ui.Context, al *qqmusic.AlbumProfile) {
 	if a.profile != nil && d.likeUID == a.profile.UserID && d.likeKnown && d.liked {
 		icon, label, color = iconHeartFill, "取消收藏专辑", radixRed(a.pal.dark, 9)
 	}
-	iconButton(c.Key("like-album"), icon, 20, color, label).Disabled(d.likeLoading).
+	iconButton(icon, 20, color, label).Disabled(d.likeLoading).
 		OnClick(func() { a.toggleAlbumLike(d) })
 }
 
@@ -452,71 +452,85 @@ func (a *app) programLikesAnswered(uid int64, asked []int64, liked map[int64]boo
 }
 
 // rowLikeButton keeps the liked heart visible and fades in the others on dwell.
-func (a *app) rowLikeButton(c *ui.Context, tr *qqmusic.Track, size float32, color ui.Color, revealed bool) {
-	slot := ui.Box(c).Size(32, 32).Center()
-	liked := a.isLiked(tr)
-	alpha := slot.AnimateTo("heart-reveal", b2f(revealed || liked), ui.Animation{Duration: rowHoverFadeDuration})
-	if liked {
-		alpha = 1
+func (a *app) rowLikeButton(tr *qqmusic.Track, size float32, color s.Color, revealed func() bool) {
+	visible := func() bool {
+		a.viewRevision()
+		return a.isLiked(tr) || revealed()
 	}
-	if liked || revealed || alpha > 0.01 {
-		slot.Children(func() {
-			ui.Box(c).Center().Opacity(alpha).IgnoreInput(!liked && !revealed).Children(func() {
-				a.likeButton(c.Key("like"), tr, size, color)
-			})
+	alpha := ui.AnimateTo(func() float32 { return b2f(visible()) }, ui.Animation{Duration: rowHoverFadeDuration})
+	ui.Box().Style(s.Width(32), s.Height(32), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Box().Style(s.Align(s.Center), s.Justify(s.Center), ui.LiveOpacity(alpha)).
+			Hidden(func() bool { return alpha.Get() <= 0.01 && !visible() }).
+			IgnoreInput(func() bool { return !visible() }).Children(func() {
+			a.likeButton(tr, size, color)
 		})
-	}
+	})
 }
 
 // likeButton is a heart that likes tr: filled in red once liked. Liking
 // pops it in on a spring while a ring swells around it and confetti flies
 // out; unliking lets it give a little.
-func (a *app) likeButton(c *ui.Context, tr *qqmusic.Track, size float32, color ui.Color, surface ...buttonSurface) ui.Element {
+func (a *app) likeButton(tr *qqmusic.Track, size float32, color s.Color, surface ...buttonSurface) ui.Element {
+	c := ui.Current()
 	if tr.ProgramID != 0 {
 		a.askProgramLikes([]int64{tr.ProgramID})
 	}
-	liked := a.isLiked(tr)
+	liked := func() bool {
+		a.viewRevision()
+		return a.isLiked(tr)
+	}
 	likedColor := radixRed(a.pal.dark, 9)
 	if len(surface) > 0 && surface[0] == mediaSurface {
-		// Keep Now Playing's artwork layer strictly monochrome white so every
-		// control harmonizes with any cover, while chrome surfaces stay red.
 		likedColor = white
 	}
-	icon, label := iconHeart, "喜欢"
-	if liked {
-		icon, color, label = iconHeartFill, likedColor, "取消喜欢"
-	}
-	// The burst goes on a wrapper, which the heart's pop does not scale.
-	wrap := ui.Box(c).Center()
-	var b ui.Element
-	wrap.Children(func() { b = iconButton(c, icon, size, color, label, surface...) })
-	scale := b.AnimateTo("pop", 1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
-	b.Scale(scale, scale)
-	burst := ui.Local(wrap, "burst", func() time.Time { return time.Time{} })
-	if b.Clicked() {
-		switch {
-		case a.profile == nil:
-		case liked:
-			b.Jump("pop", 0.8)
-		default:
-			b.Jump("pop", 0.2)
-			*burst = c.Now()
+	scale := ui.NewAnimated(1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
+	var burst time.Time
+	wrap := ui.Box().Style(s.Align(s.Center), s.Justify(s.Center))
+	wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if !burst.IsZero() && drawBurst(p, r, size, p.Now().Sub(burst), likedColor.Alpha(1)) {
+			p.RepaintNext()
 		}
-		a.toggleLike(tr)
-	}
-	if !burst.IsZero() {
-		start, accent := *burst, likedColor.Alpha(1)
-		wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if drawBurst(p, r, size, p.Now().Sub(start), accent) {
-				p.AnimationFrame()
+	})
+	wrap.Children(func() {
+		label := func() string {
+			if liked() {
+				return "取消喜欢"
 			}
+			return "喜欢"
+		}
+		button := roundButton(size, color, label(), surface...).Label(label).Style(s.Scale(scale.Get))
+		button.Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if liked() {
+					return iconHeartFill
+				}
+				return iconHeart
+			}).Style(s.Width(size), s.Height(size), s.TextColor(func() s.Color {
+				if liked() {
+					return likedColor
+				}
+				return color
+			}))
 		})
-	}
+		button.OnClick(a.action(func() {
+			if a.profile != nil {
+				if a.isLiked(tr) {
+					scale.Jump(0.8)
+				} else {
+					scale.Jump(0.2)
+					burst = c.Now()
+					wrap.Repaint()
+				}
+				scale.Set(1)
+			}
+			a.toggleLike(tr)
+		}))
+	})
 	return wrap
 }
 
 // burstColors are the confetti's colors, around the heart's red.
-var burstColors = []ui.Color{
+var burstColors = []s.Color{
 	radixRed(false, 9), radixOrange9, radixAmber(false, 9),
 	radixPurple9, radixCyan9, radixPink9,
 }
@@ -525,7 +539,7 @@ const burstTime = 750 * time.Millisecond
 
 // drawBurst draws the burst of a heart of size in r, at elapsed since the
 // like, and reports whether it goes on.
-func drawBurst(p *ui.Painter, r ui.Rect, size float32, elapsed time.Duration, accent ui.Color) bool {
+func drawBurst(p *ui.Painter, r ui.Rect, size float32, elapsed time.Duration, accent s.Color) bool {
 	t := float32(elapsed) / float32(burstTime)
 	if t >= 1 || t < 0 {
 		return false

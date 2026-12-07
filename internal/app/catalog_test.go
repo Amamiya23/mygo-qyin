@@ -195,12 +195,12 @@ func TestSearchHistoryScroll(t *testing.T) {
 	if !ok {
 		t.Fatal("no history")
 	}
-	tt.Move(r.X+20, r.Y+10)
+	tt.MoveTo(ui.Point{X: r.X + 20, Y: r.Y + 10})
 	tt.Frame()
-	tt.Wheel(r.X+20, r.Y+10, 0, 2000)
+	tt.Wheel(ui.Point{X: r.X + 20, Y: r.Y + 10}, 0, 2000, false, 0)
 	tt.Advance(time.Second)
 	tt.Frame()
-	if a.historyScroll.Y <= 0 {
+	if a.historyScroll.Y() <= 0 {
 		t.Fatal("history did not scroll in a tall window")
 	}
 	if err := tt.Click("history-49"); err != nil {
@@ -266,6 +266,7 @@ func TestSuggestionOpensPage(t *testing.T) {
 		Albums: []qqmusic.AlbumProfile{{Album: qqmusic.Album{ID: 8, Name: "迷跡波"}, Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}}}},
 		Order:  []string{"albums"},
 	})
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click("专辑：迷跡波"); err != nil {
 		t.Fatal(err)
@@ -304,6 +305,7 @@ func TestArtistAlbums(t *testing.T) {
 	}
 	d.albums = []qqmusic.AlbumProfile{{Album: qqmusic.Album{ID: 8, Name: "迷跡波"}}}
 	d.albumsPage = paged{loaded: true}
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click("迷跡波"); err != nil {
 		t.Fatal(err)
@@ -370,7 +372,7 @@ func TestEpisodeOpensPodcast(t *testing.T) {
 	if !ok {
 		t.Fatal("no host")
 	}
-	tt.ClickAt(r.X+4, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	tt.Frame()
 	if a.nowPlaying || a.route != (route{page: pagePodcast, id: 5}) {
 		t.Fatalf("Now Playing open %v over %+v", a.nowPlaying, a.route)
@@ -391,15 +393,15 @@ func TestPodcastCard(t *testing.T) {
 	// The button shows under the pointer, in the corner of the square
 	// cover.
 	x, y := r.X+r.W-29, r.Y+r.W-29
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Advance(time.Second)
 	tt.Frame()
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if cur := a.pl.Current(); cur == nil || cur.ProgramID != 40 || a.route.page != pagePodcasts {
 		t.Fatalf("playing %+v on %+v", cur, a.route)
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.W/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.W/2})
 	tt.Frame()
 	if a.route != (route{page: pagePodcast, id: 5}) {
 		t.Fatalf("opened %+v", a.route)
@@ -446,7 +448,7 @@ func TestAlbumLinkInRow(t *testing.T) {
 	if !ok {
 		t.Fatal("no album")
 	}
-	tt.ClickAt(r.X+8, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 8, Y: r.Y + r.H/2})
 	tt.Frame()
 	if a.route != (route{page: pageAlbum, id: 8}) || a.pl.Current() != nil {
 		t.Fatalf("opened %+v, playing %+v", a.route, a.pl.Current())
@@ -569,7 +571,7 @@ func TestCatalogFrameBudget(t *testing.T) {
 		tt.Advance(time.Second)
 		tt.Frame()
 		tt.Advance(time.Second)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Errorf("%s asks for frames while idle", s.name)
 		}
 	}
@@ -656,6 +658,7 @@ func TestArtistSongsByLatest(t *testing.T) {
 	}
 	// As the answer lands, which post drops without a window.
 	d.latest, d.latestLoading = []qqmusic.Track{song(2, "新歌"), song(3, "更新的歌")}, false
+	a.refreshView()
 	tt.Frame()
 	if err := tt.Click("新歌"); err != nil {
 		t.Fatal(err)
@@ -681,20 +684,24 @@ func TestArtistSongsByLatest(t *testing.T) {
 func TestCommentCountHoldsWhileLoading(t *testing.T) {
 	a, tt, _ := coverApp(t)
 	a.comments = commentState{track: 2, loaded: true, total: 128}
+	a.refreshView()
 	tt.Frame()
 	a.pl.Next()
 	a.comments = commentState{track: 3, loading: true}
+	a.refreshView()
 	tt.Frame()
 	if _, ok := tt.Find("评论 128"); !ok {
 		t.Fatal("the count went as the next song's loads")
 	}
 	a.comments.loading, a.comments.loaded, a.comments.total = false, true, 96
+	a.refreshView()
 	tt.Frame()
 	if _, ok := tt.Find("评论 96"); !ok {
 		t.Error("the count did not change once loaded")
 	}
 	a.pl.Next()
 	a.comments = commentState{track: 1, loaded: true}
+	a.refreshView()
 	tt.Advance(time.Second)
 	tt.Frame()
 	if _, ok := tt.Find("评论"); !ok {
