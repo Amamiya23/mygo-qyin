@@ -115,6 +115,14 @@ func (t *hoverGlideTarget) bind(row ui.Element, highlighted, allowHover func() b
 	return hovered
 }
 
+// currentRowFill is the playing row's background at rest (0), under the pointer (1) and pressed (2).
+func currentRowFill(p palette, level int) s.Color {
+	if p.glass {
+		return white.Alpha([...]float32{0.12, 0.16, 0.2}[level])
+	}
+	return radixGreen(p.dark, 3+level)
+}
+
 // background gives the current and pressed row its own color. The glide
 // provides the hover fill when present.
 func (t *hoverGlideTarget) background(row ui.Element, p palette, playing, allowHover func() bool) func() bool {
@@ -128,11 +136,11 @@ func (t *hoverGlideTarget) background(row ui.Element, p palette, playing, allowH
 		on, engaged := playing(), pressed.Get() || row.FocusVisible()
 		switch {
 		case on && engaged:
-			return radixGreen(p.dark, 5)
+			return currentRowFill(p, 2)
 		case on && hovered():
-			return radixGreen(p.dark, 4)
+			return currentRowFill(p, 1)
 		case on:
-			return radixGreen(p.dark, 3)
+			return currentRowFill(p, 0)
 		case engaged:
 			return p.hover
 		case t == nil && hovered():

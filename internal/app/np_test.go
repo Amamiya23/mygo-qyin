@@ -307,12 +307,26 @@ func TestNowPlayingFrames(t *testing.T) {
 		{name: "stage-play-hover", w: 1200, h: 800, pane: paneStage, hover: "播放/暂停"},
 		{name: "wall", w: 1200, h: 800, pane: paneWall},
 		{name: "wall-play-hover", w: 1200, h: 800, pane: paneWall, hover: "播放/暂停"},
+		{name: "queue", w: 1200, h: 800, pane: paneQueue},
+		{name: "queue-dark", w: 1200, h: 800, pane: paneQueue, dark: true},
 	} {
 		t.Run(scene.name, func(t *testing.T) {
 			a := newTestApp()
 			a.settings = defaultSettings()
 			tr := qqmusic.Track{ID: 1, Name: "宝船", Artists: []qqmusic.Artist{{Name: "DOUDOU"}}, Album: qqmusic.Album{PicURL: "layout-cover"}, Duration: 200000}
-			a.pl.Cue([]qqmusic.Track{tr})
+			tracks := []qqmusic.Track{tr}
+			if scene.pane == paneQueue {
+				for idx, name := range []string{"春日影", "迷星叫", "碧天伴走", "影色舞"} {
+					tracks = append(tracks, qqmusic.Track{
+						ID:       int64(idx + 2),
+						Name:     name,
+						Artists:  []qqmusic.Artist{{Name: "MyGO!!!!!"}},
+						Album:    qqmusic.Album{PicURL: "layout-cover"},
+						Duration: 200000,
+					})
+				}
+			}
+			a.pl.Cue(tracks)
 			a.pl.SetLyrics(nil)
 			a.volume = 0.72
 			a.pl.SetVolume(a.volume)

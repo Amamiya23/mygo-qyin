@@ -966,7 +966,7 @@ func lyricsFollowButton(up func() bool) ui.Element {
 // queuePane lists the whole queue in play order.
 func (a *app) queuePane() {
 	a.queueTracks(&a.queueList, &a.queueAt, palette{
-		dark: true, text: white, muted: white.Alpha(0.55), faint: white.Alpha(0.4), hover: white.Alpha(0.08),
+		dark: true, glass: true, text: white, muted: white.Alpha(0.55), faint: white.Alpha(0.4), hover: white.Alpha(0.08),
 	}).Style(mygostyle.Padding(8, 0, 40, 0))
 }
 
@@ -1015,6 +1015,14 @@ func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette) ui.El
 				a.cover(tr.Album.PicURL, 96, 42, 7)
 				if tr.Playable() {
 					show := ui.AnimateTo(func() float32 { return b2f(reveal()) }, ui.Animation{Duration: rowHoverFadeDuration})
+					if p.glass {
+						ui.Show(playing, func() {
+							ui.Box().Style(fullPlaybackLayer(), mygostyle.Radius(7), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
+								mygostyle.Background(radixBlack(5)), ui.LiveOpacity(func() float32 { return 1 - show.Get() })).PassThrough(true).Children(func() {
+								a.nowPlayingBars(white)
+							})
+						})
+					}
 					ui.Box().Style(fullPlaybackLayer(), mygostyle.Radius(7), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
 						mygostyle.Background(radixBlack(5)), ui.LiveOpacity(show)).PassThrough(true).Children(func() {
 						ui.Icon(func() *ui.SVG {
@@ -1027,9 +1035,19 @@ func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette) ui.El
 				}
 			})
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(3)).Children(func() {
-				ui.Text(tr.Name).Style(mygostyle.FontSize(14), mygostyle.FontWeight(600), mygostyle.SingleLine(true),
+				ui.Text(tr.Name).Style(mygostyle.FontSize(14),
+					mygostyle.FontWeight(func() mygostyle.Weight {
+						if p.glass && playing() {
+							return mygostyle.Weight(700)
+						}
+						return mygostyle.Weight(600)
+					}),
+					mygostyle.SingleLine(true),
 					mygostyle.TextColor(func() mygostyle.Color {
 						if playing() {
+							if p.glass {
+								return p.text
+							}
 							return radixGreen(p.dark, 11)
 						}
 						return p.text

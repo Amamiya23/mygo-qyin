@@ -25,6 +25,7 @@ type palette struct {
 	accent    style.Color
 	onAccent  style.Color
 	cardShade style.Color
+	glass     bool // marks the playing row in frosted white rather than green, over a cover's backdrop
 }
 
 func paletteFor(t *ui.Theme) palette {
