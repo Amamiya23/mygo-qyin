@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"lilt/internal/player"
 	"lilt/internal/qqmusic"
 )
@@ -253,4 +255,26 @@ func TestHomeSongShelfSwapPersistsToDisk(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("swapped song shelves were not persisted to disk cache")
+}
+
+// Mounting the window before boot() runs (as on Windows) must not leave Home stuck on a Retry button while startup restore runs.
+func TestBootRefreshesOutOfRetryView(t *testing.T) {
+	oldRestore, oldRead := restoreLoginSession, readLoginAccount
+	release := make(chan struct{})
+	restoreLoginSession = func() (bool, error) { <-release; return false, nil }
+	readLoginAccount = func() (*qqmusic.Profile, error) { return nil, nil }
+	t.Cleanup(func() {
+		close(release)
+		restoreLoginSession, readLoginAccount = oldRestore, oldRead
+	})
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	tt := ui.NewTester(a.view, 1180, 780)
+	tt.Frame()
+	a.boot()
+	tt.Frame()
+	if tt.HasText("重试") {
+		t.Fatal("home page stayed on the Retry button while boot() was running")
+	}
 }

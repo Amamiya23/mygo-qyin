@@ -46,6 +46,7 @@ var applyLoginProfile = (*app).signedIn
 // home page for whoever is listening.
 func (a *app) boot() {
 	a.homeLoading = true
+	a.refreshView()
 	a.startAccountRestore(true)
 }
 
