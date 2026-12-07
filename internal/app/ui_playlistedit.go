@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -64,13 +65,17 @@ func (a *app) savedPlaylist(id int64) *qqmusic.Playlist {
 
 // loadMine loads the playlists the listener uid made and saved.
 func (a *app) loadMine(uid int64) {
+	a.loadMineWithRefresh(uid, false)
+}
+
+func (a *app) loadMineWithRefresh(uid int64, force bool) {
 	var cache *player.Cache
 	if a.pl != nil {
 		cache = a.pl.Cache
 	}
 	go func() {
 		if cache != nil {
-			if made, saved, ok := cache.LookupUserPlaylists(uid); ok {
+			if made, saved, at, ok := cache.LookupUserPlaylistsAt(uid); ok {
 				for _, p := range made {
 					qqmusic.RememberOwnedPlaylist(p.ID)
 				}
@@ -79,6 +84,9 @@ func (a *app) loadMine(uid int64) {
 						a.mine, a.saved = made, saved
 					}
 				})
+				if !force && !at.IsZero() && time.Since(at) < 10*time.Minute {
+					return
+				}
 			}
 		}
 		made, saved, err := userPlaylists(uid)
@@ -101,7 +109,7 @@ func (a *app) playlistChanged(id int64) {
 		a.loadPlaylist(id, false)
 	}
 	if a.profile != nil {
-		a.loadMine(a.profile.UserID)
+		a.loadMineWithRefresh(a.profile.UserID, true)
 	}
 }
 

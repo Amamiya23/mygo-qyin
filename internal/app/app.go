@@ -114,6 +114,8 @@ type app struct {
 	homeLoading   bool
 	homeAt        time.Time // when what the home page shows was asked for
 	homeGen       int
+	homeCache     homeCacheState
+	homeWriter    homeCacheWriter
 	square        squareState
 
 	playlists       map[int64]*qqmusic.Playlist

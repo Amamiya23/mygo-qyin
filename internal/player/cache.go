@@ -24,11 +24,101 @@ const (
 	lyricsSubdir    = "lyrics"
 	playlistsSubdir = "playlists"
 	purchasedSubdir = "purchased"
+	homeSubdir      = "home"
 	coverExt        = ".img"
 	lyricExt        = ".json"
 	playlistExt     = ".json"
 	purchasedExt    = ".json"
+	homeExt         = ".json"
 )
+
+// CachedChart preserves preview tracks, which Playlist deliberately omits from JSON.
+type CachedChart struct {
+	Playlist qqmusic.Playlist    `json:"playlist"`
+	Preview  []qqmusic.ChartLine `json:"preview,omitempty"`
+}
+
+type CachedHomeCatalog struct {
+	Featured   []qqmusic.Playlist
+	FeaturedAt time.Time
+	Charts     []CachedChart
+	ChartsAt   time.Time
+}
+
+type CachedHomeFeed struct {
+	Daily          []qqmusic.Track
+	DailyAt        time.Time
+	RecPlaylists   []qqmusic.Playlist
+	RecPlaylistsAt time.Time
+	SongShelves    []qqmusic.SongShelf
+	SongShelvesAt  time.Time
+}
+
+type cachedLikedIDs struct {
+	IDs      []int64
+	CachedAt time.Time
+}
+
+func (c *Cache) lookupJSON(path string, target any) bool {
+	data, mod, err := readFileWithModTime(path)
+	if err != nil || json.Unmarshal(data, target) != nil {
+		return false
+	}
+	touchLRU(path, mod)
+	return true
+}
+
+func (c *Cache) keepJSON(path string, value any) bool {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return false
+	}
+	path, ok := c.writeAsset(path, data)
+	if ok {
+		c.schedulePrune(path, int64(len(data)))
+	}
+	return ok
+}
+
+func (c *Cache) homeFeedPath(uid int64) string {
+	name := "guest"
+	if uid > 0 {
+		name = "user-" + strconv.FormatInt(uid, 10)
+	}
+	return filepath.Join(c.dir, homeSubdir, name+homeExt)
+}
+
+func (c *Cache) LookupHomeCatalog() (v CachedHomeCatalog, ok bool) {
+	if c != nil {
+		ok = c.lookupJSON(filepath.Join(c.dir, homeSubdir, "catalog"+homeExt), &v)
+	}
+	return
+}
+func (c *Cache) KeepHomeCatalog(v CachedHomeCatalog) bool {
+	return c != nil && c.keepJSON(filepath.Join(c.dir, homeSubdir, "catalog"+homeExt), v)
+}
+func (c *Cache) LookupHomeFeed(uid int64) (v CachedHomeFeed, ok bool) {
+	if c != nil && uid >= 0 {
+		ok = c.lookupJSON(c.homeFeedPath(uid), &v)
+	}
+	return
+}
+func (c *Cache) KeepHomeFeed(uid int64, v CachedHomeFeed) bool {
+	return c != nil && uid >= 0 && c.keepJSON(c.homeFeedPath(uid), v)
+}
+func (c *Cache) likedIDsPath(uid int64) string {
+	return filepath.Join(c.dir, playlistsSubdir, "liked-"+strconv.FormatInt(uid, 10)+playlistExt)
+}
+func (c *Cache) LookupLikedIDs(uid int64) ([]int64, time.Time, bool) {
+	var v cachedLikedIDs
+	if c == nil || uid <= 0 || !c.lookupJSON(c.likedIDsPath(uid), &v) {
+		return nil, time.Time{}, false
+	}
+	return v.IDs, v.CachedAt, true
+}
+func (c *Cache) KeepLikedIDs(uid int64, ids []int64) bool {
+	return c != nil && uid > 0 && c.keepJSON(c.likedIDsPath(uid), cachedLikedIDs{IDs: ids, CachedAt: time.Now()})
+}
 
 // CachedLyrics holds a track's raw lyric payloads kept on disk.
 type CachedLyrics struct {
@@ -313,20 +403,25 @@ func (c *Cache) DropPlaylist(id int64) {
 
 // LookupUserPlaylists returns cached made and saved playlist lists for uid.
 func (c *Cache) LookupUserPlaylists(uid int64) (made, saved []qqmusic.Playlist, ok bool) {
+	made, saved, _, ok = c.LookupUserPlaylistsAt(uid)
+	return
+}
+
+func (c *Cache) LookupUserPlaylistsAt(uid int64) (made, saved []qqmusic.Playlist, at time.Time, ok bool) {
 	if c == nil || uid <= 0 {
-		return nil, nil, false
+		return nil, nil, time.Time{}, false
 	}
 	path := c.userPlaylistsPath(uid)
 	b, modTime, err := readFileWithModTime(path)
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, time.Time{}, false
 	}
 	var cached CachedUserPlaylists
 	if json.Unmarshal(b, &cached) != nil {
-		return nil, nil, false
+		return nil, nil, time.Time{}, false
 	}
 	touchLRU(path, modTime)
-	return cached.Made, cached.Saved, true
+	return cached.Made, cached.Saved, cached.CachedAt, true
 }
 
 // KeepUserPlaylists stores a user's made and saved playlist lists on disk.
@@ -685,6 +780,7 @@ func (c *Cache) scanItems(dropOldParts bool) []cachedItem {
 	out = appendDirItems(out, filepath.Join(c.dir, lyricsSubdir), lyricExt, dropOldParts)
 	out = appendDirItems(out, filepath.Join(c.dir, playlistsSubdir), playlistExt, dropOldParts)
 	out = appendDirItems(out, filepath.Join(c.dir, purchasedSubdir), purchasedExt, dropOldParts)
+	out = appendDirItems(out, filepath.Join(c.dir, homeSubdir), homeExt, dropOldParts)
 	return out
 }
 

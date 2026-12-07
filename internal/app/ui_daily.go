@@ -97,16 +97,6 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 		return 0
 	}, ui.Animation{Duration: 420 * time.Millisecond})
 
-	// A sheen sweeps across once as the pointer comes in.
-	sweep := ui.NewAnimated(0, ui.Animation{Duration: 1100 * time.Millisecond, Ease: ui.EaseInOut})
-	ui.Watch(hovered, func(on, _ bool) {
-		if on && !still {
-			sweep.Set(1)
-		} else {
-			sweep.Jump(0)
-		}
-	})
-
 	// The record: tucked in, out a little under the pointer, out while it
 	// plays.
 	out := ui.AnimateTo(func() float32 {
@@ -138,13 +128,12 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 				cx = r.X + r.W - dailyPadX - stackWidth + sleeveLeft + sleeveSize/2 + recordOut(out.Peek())
 			}
 			a.drawDailyBackdrop(p, r, now, still, playing, in, backdrop(art.Peek()[0]),
-				colors[0].Peek(), colors[1].Peek(), colors[2].Peek(), colors[3].Peek(), cx, float32(spin.angle), lit.Peek(), sweep.Peek(), showDay)
+				colors[0].Peek(), colors[1].Peek(), colors[2].Peek(), colors[3].Peek(), cx, float32(spin.angle), lit.Peek(), showDay)
 		})
 		ui.Effect(func() {
 			hovered()
 			out.Get()
 			lit.Get()
-			sweep.Get()
 			art.Get()
 			for _, color := range colors {
 				color.Get()
@@ -244,7 +233,6 @@ func dailyAuraColors(art0, art1, art2 *artwork) (base, c0, c1, c2 style.Color) {
 const dailyAuraSource = `package main
 
 var Time float
-var Sweep float
 var Lit float
 var RecordX float
 var Base vec4
@@ -293,12 +281,6 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	rim := smoothstep(0.16, 0.0, uv.y) * (0.045 + 0.04*smoothstep(0.2, 0.85, uv.x))
 	c += vec3(rim)
 
-	if Sweep > 0.0 && Sweep < 1.0 {
-		at := -0.25 + 1.5*Sweep
-		band := exp(-((uv.x + 0.25*uv.y - at) / 0.11) * ((uv.x + 0.25*uv.y - at) / 0.11))
-		c += vec3(0.11 * (1.0 - 0.4*Sweep) * band)
-	}
-
 	pixel := floor(dst.xy)
 	n := dither(pixel) + 1.6*grain(pixel)
 	return vec4(clamp(c + vec3(n / 255.0), vec3(0), vec3(1)), 1.0)
@@ -316,7 +298,6 @@ type dailyBackdropKey struct {
 	c2     style.Color
 	cxPx   int
 	litQ   int
-	sweepQ int
 	driftQ int
 }
 
@@ -329,7 +310,73 @@ type dailyBackdropCache struct {
 	speed  float64
 	last   time.Time
 	at     time.Time
+	sheen  dailySheenState
 }
+
+// dailySheenState survives view rebuilds and lets a departing highlight fade in place.
+type dailySheenState struct {
+	pos, alpha, from   float64
+	last, changed      time.Time
+	active, wasHovered bool
+}
+
+func (s *dailySheenState) step(now time.Time, hovered, still bool) bool {
+	if still {
+		*s = dailySheenState{}
+		return false
+	}
+	if !s.last.IsZero() && s.active {
+		speed := 1.0 / 0.78
+		if !s.wasHovered {
+			speed *= 0.58
+		}
+		s.pos += max(0, now.Sub(s.last).Seconds()) * speed
+	}
+	if hovered != s.wasHovered {
+		if hovered && (!s.active || s.pos >= 0.8) {
+			s.pos, s.alpha, s.active = 0, 0, true
+		}
+		s.from, s.changed = s.alpha, now
+	}
+	s.wasHovered, s.last = hovered, now
+	if !s.active {
+		s.last = time.Time{}
+		return false
+	}
+	duration, target := 0.24, 0.0
+	if hovered {
+		duration, target = 0.09, 1
+	}
+	t := min(1, max(0, now.Sub(s.changed).Seconds()/duration))
+	t = t * t * (3 - 2*t)
+	s.alpha = s.from + (target-s.from)*t
+	if s.pos >= 1 || (!hovered && t >= 1) {
+		s.pos, s.alpha, s.active, s.last = 0, 0, false, time.Time{}
+		return false
+	}
+	return true
+}
+
+const dailySheenSource = `package main
+var Position float
+var Opacity float
+func Fragment(dst vec4, pos vec2) vec4 {
+	size := rectSize()
+	unit := size.y / 212.0
+	margin := 135.0 * unit
+	travel := Position * (0.55 + Position*(1.35 - 0.9*Position))
+	center := mix(-margin, size.x+size.y*0.42+margin, travel)
+	d := pos.x + 0.42*pos.y - center
+	wideW := 66.0 * unit
+	narrowW := 18.0 * unit
+	wide := exp(-(d/wideW)*(d/wideW))
+	narrow := exp(-((d-8.0*unit)/narrowW)*((d-8.0*unit)/narrowW))
+	edge := smoothstep(0.0, 0.06, Position) * smoothstep(1.0, 0.88, Position)
+	a := Opacity * edge * (0.062*wide + 0.072*narrow) * (1.0-0.28*pos.y/size.y)
+	return vec4(a, a, a, a)
+}`
+
+var dailySheenShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(dailySheenSource) })
 
 func (bd *dailyBackdropCache) stepDrift(now time.Time, active bool) bool {
 	dt := now.Sub(bd.last).Seconds()
@@ -351,11 +398,12 @@ func (bd *dailyBackdropCache) stepDrift(now time.Time, active bool) bool {
 
 // drawDailyBackdrop paints the aura glass shader canvas and vinyl ripples inside r,
 // requesting animation frames only while motion is active.
-func (a *app) drawDailyBackdrop(p *ui.Painter, r ui.Rect, now time.Time, still, playing, hovered bool, blurred *ui.Bitmap, base, c0, c1, c2 style.Color, cx, angle, lit, sweep float32, showDay bool) {
+func (a *app) drawDailyBackdrop(p *ui.Painter, r ui.Rect, now time.Time, still, playing, hovered bool, blurred *ui.Bitmap, base, c0, c1, c2 style.Color, cx, angle, lit float32, showDay bool) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
 	bd := &a.dailyBackdrop
+	sheening := bd.sheen.step(p.Now(), hovered, still)
 	scale := p.Scale()
 	cw := max(1, int(math.Ceil(float64(r.W*scale))))
 	ch := max(1, int(math.Ceil(float64(r.H*scale))))
@@ -374,7 +422,6 @@ func (a *app) drawDailyBackdrop(p *ui.Painter, r ui.Rect, now time.Time, still, 
 		base: base, c0: c0, c1: c1, c2: c2,
 		cxPx:   int(math.Round(float64((cx - r.X) * scale))),
 		litQ:   int(math.Round(float64(lit * 100))),
-		sweepQ: int(math.Round(float64(sweep * 200))),
 		driftQ: int(math.Round(bd.drift * 30)),
 	}
 	if bd.canvas != nil {
@@ -393,7 +440,7 @@ func (a *app) drawDailyBackdrop(p *ui.Painter, r ui.Rect, now time.Time, still, 
 			box := ui.Rect{W: float32(cw), H: float32(ch)}
 			dailyAuraShader().Draw(cp, box, shader.Options{
 				Uniforms: map[string]any{
-					"Time": float32(bd.drift), "Sweep": sweep, "Lit": lit, "RecordX": recordX,
+					"Time": float32(bd.drift), "Lit": lit, "RecordX": recordX,
 					"Base": base, "C0": c0, "C1": c1, "C2": c2,
 				},
 				Images: [4]*ui.Bitmap{blurred},
@@ -409,10 +456,16 @@ func (a *app) drawDailyBackdrop(p *ui.Painter, r ui.Rect, now time.Time, still, 
 			day := ui.Span{Text: fmt.Sprint(now.Day()), Style: style.Of(style.FontSize(224), style.FontWeight(800), style.LetterSpacing(-12), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.048)))}
 			p.RichText(r.X+dailyPadX+292, r.Y+r.H*0.23, 0, day)
 		}
+		if sheening {
+			dailySheenShader().Draw(p, r, shader.Options{Uniforms: map[string]any{"Position": float32(bd.sheen.pos), "Opacity": float32(bd.sheen.alpha)}})
+		}
 	})
 	p.Border(r, white.Alpha(0.13), 1, dailyRadius)
 	if moving {
 		p.RepaintAfter(backdropFrame)
+	}
+	if sheening {
+		p.RepaintNext()
 	}
 }
 

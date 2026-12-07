@@ -18,9 +18,14 @@ type songShelfData struct {
 	shelves []qqmusic.SongShelf
 	loading bool
 	err     string
+	silent  bool
 }
 
 func (a *app) loadSongShelves() {
+	a.loadSongShelvesRefresh(false)
+}
+
+func (a *app) loadSongShelvesRefresh(silent bool) {
 	if a.profile == nil || a.songShelves != nil && a.songShelves.loading {
 		return
 	}
@@ -29,6 +34,7 @@ func (a *app) loadSongShelves() {
 	}
 	d := a.songShelves
 	d.loading, d.err = true, ""
+	d.silent = silent
 	fetch := readSongShelves
 	go func() {
 		shelves, err := fetch()
@@ -42,10 +48,16 @@ func (a *app) songShelvesAnswered(d *songShelfData, shelves []qqmusic.SongShelf,
 	}
 	d.loading = false
 	if err != nil {
-		d.err = "歌曲推荐加载失败"
+		if !d.silent || len(d.shelves) == 0 {
+			d.err = "歌曲推荐加载失败"
+		}
 		return
 	}
 	d.shelves, d.err = shelves, ""
+	if a.pl != nil && a.pl.Cache != nil {
+		a.homeCache.shelvesAt = time.Now()
+		a.persistHome()
+	}
 	a.shelfPagers = nil
 }
 

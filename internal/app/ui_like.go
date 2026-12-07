@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"lilt/internal/player"
 	"lilt/internal/qqmusic"
 )
 
@@ -274,7 +275,26 @@ var readLikedIDs = qqmusic.LikedIDs
 // loadLiked loads the listener's liked songs.
 func (a *app) loadLiked(uid int64) {
 	fetch := readLikedIDs
+	var cache *player.Cache
+	if a.pl != nil {
+		cache = a.pl.Cache
+	}
 	go func() {
+		if cache != nil {
+			if ids, at, ok := cache.LookupLikedIDs(uid); ok {
+				a.post(func() {
+					if a.profile != nil && a.profile.UserID == uid && a.liked == nil {
+						a.liked = make(map[int64]bool, len(ids))
+						for _, id := range ids {
+							a.liked[id] = true
+						}
+					}
+				})
+				if !at.IsZero() && time.Since(at) < 10*time.Minute {
+					return
+				}
+			}
+		}
 		ids, err := fetch(uid)
 		a.post(func() {
 			if err != nil || a.profile == nil || a.profile.UserID != uid {
@@ -283,6 +303,10 @@ func (a *app) loadLiked(uid int64) {
 			a.liked = make(map[int64]bool, len(ids))
 			for _, id := range ids {
 				a.liked[id] = true
+			}
+			if cache != nil {
+				snapshot := append([]int64(nil), ids...)
+				a.homeWriter.submit(func() { cache.KeepLikedIDs(uid, snapshot) })
 			}
 		})
 	}()
@@ -322,6 +346,16 @@ func (a *app) toggleLike(tr *qqmusic.Track) {
 				a.setLiked(id, !like)
 				a.toast = "操作失败，请稍后再试"
 				return
+			}
+			if a.pl != nil && a.pl.Cache != nil {
+				cache := a.pl.Cache
+				ids := make([]int64, 0, len(a.liked))
+				for id, liked := range a.liked {
+					if liked {
+						ids = append(ids, id)
+					}
+				}
+				a.homeWriter.submit(func() { cache.KeepLikedIDs(uid, ids) })
 			}
 			// The liked songs' playlist changed: load it anew when shown.
 			for _, pl := range a.mine {

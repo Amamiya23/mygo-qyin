@@ -111,10 +111,15 @@ func (c *Cache) CopyTo(target *Cache, progress func(done, total int64)) (cleanup
 	if err != nil {
 		return nil, err
 	}
+	homeAssets, homeBytes, err := collectMigrationAssets(filepath.Join(sourceDir, homeSubdir), homeSubdir, homeExt, false)
+	if err != nil {
+		return nil, err
+	}
 	assets := append(covers, lyricsAssets...)
 	assets = append(assets, playlistAssets...)
 	assets = append(assets, purchasedAssets...)
-	total += coverBytes + lyricBytes + playlistBytes + purchasedBytes
+	assets = append(assets, homeAssets...)
+	total += coverBytes + lyricBytes + playlistBytes + purchasedBytes + homeBytes
 	var done int64
 	advance := func(n int64) {
 		done += n

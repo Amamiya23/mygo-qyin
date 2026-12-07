@@ -669,6 +669,10 @@ func (h *homeLoad) answered(a *app, apply func(), err error, catalogue bool) {
 }
 
 func (a *app) loadHome() {
+	if a.pl != nil && a.pl.Cache != nil {
+		a.loadCachedHome()
+		return
+	}
 	a.homeLoading, a.homeErr = true, ""
 	a.homeGen++
 	a.loadSongShelves()
