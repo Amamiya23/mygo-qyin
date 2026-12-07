@@ -695,3 +695,62 @@ func TestSpaceAfterOpeningNowPlaying(t *testing.T) {
 		t.Error("Space did not play again")
 	}
 }
+
+// Now Playing places its single-row header controls clear of platform window
+// buttons across lyrics and stage panes.
+func TestNowPlayingHeaderLayoutWithTitleBar(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.pl.Cue([]qqmusic.Track{{ID: 7, Name: "宝船", Duration: 200000}})
+	a.pl.SetLyrics(nil)
+	a.comments = commentState{track: 7, loaded: true, total: 15000}
+	a.nowPlaying, a.npPane = true, paneLyrics
+
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.SetTitleBar(ui.TitleBar{Height: 46, Right: 138})
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	collapse, ok := tt.Find("收起播放页")
+	if !ok {
+		t.Fatal("missing collapse button")
+	}
+	lyricsTab, ok := tt.Find("歌词")
+	if !ok {
+		t.Fatal("missing 歌词 tab")
+	}
+	commentsTab, ok := tt.Find("评论 1.5万")
+	if !ok {
+		t.Fatal("missing comments tab")
+	}
+	sizeBtn, ok := tt.Find("歌词字号")
+	if !ok {
+		t.Fatal("missing 歌词字号 button")
+	}
+	if collapse.X+collapse.W > lyricsTab.X {
+		t.Fatalf("collapse button %+v overlaps tabs starting at %+v", collapse, lyricsTab)
+	}
+	if sizeBtn.X <= commentsTab.X+commentsTab.W {
+		t.Fatalf("Aa button %+v is not to the right of comments tab %+v", sizeBtn, commentsTab)
+	}
+	if sizeBtn.X+sizeBtn.W > 1200-138 {
+		t.Fatalf("Aa button %+v overlaps Windows caption buttons", sizeBtn)
+	}
+
+	a.choosePane(paneStage)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	stageBtn, ok := tt.Find("律动效果")
+	if !ok {
+		t.Fatal("missing 律动效果 button")
+	}
+	if stageBtn.X <= commentsTab.X+commentsTab.W {
+		t.Fatalf("stage button %+v is not to the right of comments tab %+v", stageBtn, commentsTab)
+	}
+	if stageBtn.X+stageBtn.W > 1200-138 {
+		t.Fatalf("stage button %+v overlaps Windows caption buttons", stageBtn)
+	}
+}

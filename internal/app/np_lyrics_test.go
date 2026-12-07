@@ -500,7 +500,7 @@ func TestNowPlayingLyricSizeKeepsCurrentLine(t *testing.T) {
 		t.Fatalf("End did not choose the largest lyric size: %v", a.settings.lyricsFontSize())
 	}
 	after, ok := tt.Find("第07句歌词")
-	if !ok || math.Abs(float64(after.Y-before.Y)) > 3 {
+	if !ok || math.Abs(float64((after.Y+after.H/2)-(before.Y+before.H/2))) > 3 {
 		t.Fatalf("resizing lost the current reading position: before=%v after=%v found=%v", before, after, ok)
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -584,5 +584,42 @@ func TestNowPlayingLyricSizeFrames(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// Now Playing aligns the active lyric's vertical center with the album cover's
+// center and keeps every lyric row flush on one vertical left edge.
+func TestNowPlayingLyricsCoverCenterAndLeftAlign(t *testing.T) {
+	a := lyricSizeTestApp()
+	var lines []lyrics.Line
+	for i := range 14 {
+		lines = append(lines, lyrics.Line{At: time.Duration(i*10) * time.Second, Text: fmt.Sprintf("第%02d句测试歌词", i+1)})
+	}
+	a.pl.SetLyrics(lines)
+	tt := lyricSizeTester(a, 1200, 800)
+	a.pl.Seek(62 * time.Second)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	cover, ok := tt.Find("专辑封面")
+	if !ok {
+		t.Fatal("missing album cover")
+	}
+	active, ok := tt.Find("第07句测试歌词")
+	if !ok {
+		t.Fatal("missing active lyric")
+	}
+	next, ok := tt.Find("第08句测试歌词")
+	if !ok {
+		t.Fatal("missing next lyric")
+	}
+	coverMid := cover.Y + cover.H/2
+	activeMid := active.Y + active.H/2
+	if math.Abs(float64(activeMid-coverMid)) > 4 {
+		t.Fatalf("active lyric center %.1f is not aligned with cover center %.1f", activeMid, coverMid)
+	}
+	if math.Abs(float64(active.X-next.X)) > 0.5 {
+		t.Fatalf("lyric rows do not share one left edge: active.X=%.2f next.X=%.2f", active.X, next.X)
 	}
 }

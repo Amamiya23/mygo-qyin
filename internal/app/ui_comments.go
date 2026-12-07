@@ -111,7 +111,7 @@ type rollState struct {
 	up bool
 }
 
-const rollLine = 16
+const rollLine = 14
 
 func rollCount(st *rollState, countValue func() int, fg func() style.Color) {
 	ui.Row().Style(style.Overflow(style.ClipY)).Children(func() {
@@ -126,12 +126,12 @@ func rollCount(st *rollState, countValue func() int, fg func() style.Color) {
 			if !st.up {
 				direction = -1
 			}
-			chars := []rune(" " + count(n))
+			chars := []rune(count(n))
 			for i, ch := range chars {
 				delay := time.Duration(len(chars)-1-i) * 30 * time.Millisecond
 				animation := ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.15}, Delay: delay}
-				ui.Text(string(ch)).Key(i).Style(style.FontSize(13), style.FontWeight(600), style.FontFeatures("tnum"),
-					style.TextColor(fg), style.Enter(style.Y(direction*rollLine)), style.Exit(style.Y(-direction*rollLine)),
+				ui.Text(string(ch)).Key(i).Style(style.FontSize(11), style.FontWeight(500), style.FontFeatures("tnum"),
+					style.SingleLine(true), style.TextColor(fg), style.Enter(style.Y(direction*rollLine)), style.Exit(style.Y(-direction*rollLine)),
 					ui.Animate(&ui.Transition{Animation: animation, Colors: true}))
 			}
 		})

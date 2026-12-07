@@ -226,9 +226,9 @@ func commentSkeleton(s shimmer, n int) {
 
 // lyricsSkeleton is lyricsPane's lines while they load.
 func lyricsSkeleton(s shimmer) {
-	ui.Column().Style(style.Gap(6), style.Padding(0, 8, 0, 0)).Children(func() {
+	ui.Column().Style(style.Gap(4), style.Padding(72, 8, 0, 0)).Children(func() {
 		for i := range 7 {
-			ui.Box().Key(i).Style(style.Padding(10, 12)).Children(func() {
+			ui.Box().Key(i).Style(style.Padding(8, 0)).Children(func() {
 				s.text(30, 1.25).Style(style.Width(style.Percent(boneWidth(i+1) * 0.9)))
 			})
 		}

@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/plugins/glass"
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -19,16 +20,15 @@ import (
 // each springing in as it is sung; and 倾诉, which breaks a line into a
 // few large lines, one of them leaning, its characters swelling as they
 // are sung.
-var stageStyles = []struct{ id, label string }{
-	{"", "流光"},
-	{"partita", "云阶"},
-	{"tilt", "倾诉"},
+var stageStyles = []struct{ id, label, hint string }{
+	{"", "流光", "经典浮字"},
+	{"partita", "云阶", "错落阶梯"},
+	{"tilt", "倾诉", "倾斜大字"},
 }
 
 // stageStyleButton names the stage's style, and opens the menu of the
 // others.
 func (a *app) stageStyleButton() {
-	c := ui.Current()
 	open, choice, sparks := ui.NewSignal(a.stageStyleOpen), ui.NewSignal(a.settings.StageStyle), ui.NewSignal(a.settings.StageSparks)
 	ui.Watch(open.Get, func(on, _ bool) { a.stageStyleOpen = on; a.refreshView() })
 	ui.Watch(choice.Get, func(id, _ string) {
@@ -46,15 +46,9 @@ func (a *app) stageStyleButton() {
 		}
 	})
 	m := ui.MenuBase(open)
-	b := m.Trigger.Key("stage-style").Style(mygostyle.Dynamic(func() mygostyle.Attr {
-		if c.Size().Get().Width < 1000 {
-			return mygostyle.Padding(6, 8)
-		}
-		return mygostyle.Padding(6, 10, 6, 14)
-	}), mygostyle.NoShrink(true), mygostyle.Radius(999), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center)).
-		FocusRing(false).Label("律动效果").Tooltip("律动效果")
-	mediaFeedback(b, radixWhite(8))
-	b.Style(mygostyle.When(open.Get, mygostyle.Background(radixWhite(2)), mygostyle.TextColor(radixPaper)))
+	b := m.Trigger.Key("stage-style").Style(mygostyle.Padding(0, 8, 0, 10), mygostyle.Gap(4)).
+		Label("律动效果").Tooltip("律动效果")
+	npToolButton(b, open.Get)
 	b.Children(func() {
 		ui.Text(func() string {
 			for _, item := range stageStyles {
@@ -63,46 +57,65 @@ func (a *app) stageStyleButton() {
 				}
 			}
 			return stageStyles[0].label
-		}).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+		}).Style(mygostyle.FontSize(13), mygostyle.FontWeight(func() mygostyle.Weight {
+			if open.Get() {
+				return mygostyle.Weight(600)
+			}
+			return mygostyle.Weight(500)
+		}))
 		angle := ui.AnimateTo(func() float32 { return 180 * b2f(open.Get()) }, ui.Animation{Duration: 140 * time.Millisecond})
-		ui.Icon(iconDown).Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.Rotate(angle.Get))
+		ui.Icon(iconDown).Style(mygostyle.Width(11), mygostyle.Height(11), mygostyle.Rotate(angle.Get),
+			mygostyle.TextColor(func() mygostyle.Color {
+				if open.Get() {
+					return white
+				}
+				return white.Alpha(0.55)
+			}))
 	})
 	m.Popup(func(panel ui.Element) {
-		panel.Style(mygostyle.Width(176), mygostyle.Padding(6), mygostyle.Gap(2), mygostyle.Radius(12),
-			mygostyle.Background(radixSage(true, 2)), mygostyle.BorderWidth(0.5), mygostyle.BorderColor(radixSage(true, 6)),
-			mygostyle.Shadow(mygostyle.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: radixBlack(6)})).Label("律动效果菜单")
-		for _, style := range stageStyles {
-			selected := func() bool { return choice.Get() == style.id }
-			item := stageMenuRow(m.RadioItem(choice, style.id)).Label(style.label)
-			item.Style(mygostyle.When(selected, mygostyle.Background(radixSage(true, 3))))
-			item.Children(func() {
-				ui.Text(style.label).Style(mygostyle.FontSize(13), mygostyle.Grow(1))
-				ui.Box().Style(mygostyle.Width(16), mygostyle.Height(16)).Children(func() {
-					ui.Show(selected, func() {
-						ui.Icon(iconCheck).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(radixGreen(true, 11)))
+		panel.Style(mygostyle.Enter(mygostyle.Y(-6), mygostyle.Scale(0.96), mygostyle.Opacity(0)), npPopoverMotion()).
+			Label("律动效果菜单")
+		ui.Column().Style(mygostyle.Width(208), mygostyle.Padding(6), mygostyle.Gap(2), npGlassSurfaceAttrs(),
+			mygostyle.Exit(mygostyle.Y(-4), mygostyle.Scale(0.97), mygostyle.Opacity(0)), npPopoverMotion()).
+			Material(glass.Blur{Radius: 28}).Children(func() {
+			ui.Text("律动样式").Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(white.Alpha(0.4)),
+				mygostyle.Padding(4, 10, 4, 10))
+			for _, style := range stageStyles {
+				selected := func() bool { return choice.Get() == style.id }
+				item := stageMenuRow(m.RadioItem(choice, style.id)).Label(style.label)
+				item.Style(mygostyle.When(selected, mygostyle.Background(white.Alpha(0.12))))
+				item.Children(func() {
+					ui.Row().Style(mygostyle.Grow(1), mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).Children(func() {
+						ui.Text(style.label).Style(mygostyle.FontSize(13), mygostyle.FontWeight(600))
+						ui.Text(style.hint).Style(mygostyle.FontSize(11), mygostyle.TextColor(white.Alpha(0.45)))
+					})
+					ui.Box().Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
+						ui.Show(selected, func() {
+							ui.Icon(iconCheck).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(white))
+						})
 					})
 				})
-			})
-		}
-		ui.Box().Style(mygostyle.Height(0.5), mygostyle.Margin(5, 10), mygostyle.Background(radixSage(true, 6)))
-		item := stageMenuRow(m.CheckItem(sparks)).Label("火花")
-		item.Children(func() {
-			ui.Text("火花").Style(mygostyle.FontSize(13), mygostyle.Grow(1))
-			ui.Box().Style(mygostyle.Width(26), mygostyle.Height(16), mygostyle.Radius(8), mygostyle.Background(radixSage(true, 6)),
-				mygostyle.When(sparks.Get, mygostyle.Background(radixGreen(true, 9)))).Children(func() {
-				ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(2), mygostyle.Top(2),
-					mygostyle.Radius(6), mygostyle.Width(12), mygostyle.Height(12), mygostyle.Background(radixSage(true, 11)),
-					mygostyle.When(sparks.Get, mygostyle.Left(12), mygostyle.Background(radixPaper)))
+			}
+			ui.Box().Style(mygostyle.Height(0.5), mygostyle.Margin(4, 10), mygostyle.Background(white.Alpha(0.10)))
+			item := stageMenuRow(m.CheckItem(sparks)).Style(mygostyle.Height(36)).Label("火花")
+			item.Children(func() {
+				ui.Text("火花").Style(mygostyle.FontSize(13), mygostyle.FontWeight(500), mygostyle.Grow(1))
+				ui.Box().Style(mygostyle.Width(30), mygostyle.Height(17), mygostyle.Radius(999), mygostyle.Background(white.Alpha(0.18)),
+					mygostyle.When(sparks.Get, mygostyle.Background(white.Alpha(0.90)))).Children(func() {
+					ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(2), mygostyle.Top(2),
+						mygostyle.Radius(6.5), mygostyle.Width(13), mygostyle.Height(13), mygostyle.Background(white.Alpha(0.8)),
+						mygostyle.When(sparks.Get, mygostyle.Left(15), mygostyle.Background(radixInk)))
+				})
 			})
 		})
-	}, ui.Placement{Side: ui.SideBottom, Align: mygostyle.End, Offset: 6})
+	}, ui.Placement{Side: ui.SideBottom, Align: mygostyle.End, Offset: 10})
 }
 
 func stageMenuRow(item ui.Element) ui.Element {
-	return item.Style(mygostyle.Height(34), mygostyle.PaddingX(10), mygostyle.Gap(12), mygostyle.Radius(7),
-		mygostyle.Align(mygostyle.Center), mygostyle.TextColor(radixSage(true, 12)),
-		mygostyle.Hover(mygostyle.Background(radixSage(true, 4))), mygostyle.Focused(mygostyle.Background(radixSage(true, 4))),
-		mygostyle.Pressed(mygostyle.Background(radixSage(true, 5)))).FocusRing(false)
+	return item.Style(mygostyle.Height(38), mygostyle.PaddingX(10), mygostyle.Gap(10), mygostyle.Radius(9),
+		mygostyle.Align(mygostyle.Center), mygostyle.TextColor(white),
+		mygostyle.Hover(mygostyle.Background(white.Alpha(0.10))), mygostyle.Focused(mygostyle.Background(white.Alpha(0.10))),
+		mygostyle.Pressed(mygostyle.Background(white.Alpha(0.16)))).FocusRing(false)
 }
 
 // sparkTime is how long a word's sparks fly.

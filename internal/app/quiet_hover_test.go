@@ -340,7 +340,7 @@ func TestQuietHoverLyrics(t *testing.T) {
 		t.Fatal("lyric ink did not brighten after scrolling settled")
 	}
 	edgeX, edgeY := int(still.X+still.W-24), int(still.Y+still.H/2)
-	if bright.RGBAAt(edgeX, edgeY) != bright.RGBAAt(2, edgeY) {
+	if bright.RGBAAt(edgeX, edgeY) != dim.RGBAAt(edgeX, edgeY) {
 		t.Fatal("lyric hover filled the space after the text")
 	}
 	tt.Press(ui.Point{X: x, Y: still.Y + still.H/2}, 0)
