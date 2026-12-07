@@ -14,7 +14,10 @@ RELEASING.md
 
 # Local development configuration
 /AGENTS.md
-/.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/mygo-maintenance/
 /.codex/
 /.trellis/
 /.gitattributes

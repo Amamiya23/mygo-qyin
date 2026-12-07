@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -85,7 +86,13 @@ func TestAddSegmentOnce(t *testing.T) {
 // the app and the model installed or not.
 func captionsTestApp(t *testing.T, installed bool) *app {
 	oldAvail, oldInstalled := captionsAvailable, modelInstalled
-	t.Cleanup(func() { captionsAvailable, modelInstalled = oldAvail, oldInstalled })
+	mygo.App.SetPath(mygo.PathUserData, t.TempDir())
+	mygo.App.SetPath(mygo.PathCache, t.TempDir())
+	t.Cleanup(func() {
+		captionsAvailable, modelInstalled = oldAvail, oldInstalled
+		mygo.App.SetPath(mygo.PathUserData, "")
+		mygo.App.SetPath(mygo.PathCache, "")
+	})
 	captionsAvailable = func() bool { return true }
 	modelInstalled = func(string) bool { return installed }
 	a := newTestApp()
