@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,20 +21,9 @@ const (
 )
 
 var (
-	cacheMoveDoneHold      = 2000 * time.Millisecond
-	cacheCleanupRetryDelay = 250 * time.Millisecond
-	activeCachePath        = func(a *app) string {
-		if a == nil || a.pl == nil {
-			return ""
-		}
-		return a.pl.ActiveCachePath()
-	}
+	cacheMoveDoneHold         = 1800 * time.Millisecond
+	cacheMoveReleaseTimeout   = 2 * time.Second
 )
-
-type deferredCacheCleanup struct {
-	sourceDir string
-	cleanup   func() error
-}
 
 func (a *app) startPendingCacheMigration() {
 	if a.settings.PendingCacheDir != nil {
@@ -73,11 +61,15 @@ func (a *app) startCacheMove(root string, target *player.Cache) {
 		a.finishCacheMove(epoch)
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	a.cacheMoving, a.cacheMovePhase, a.cacheMoveCancel = true, cacheMovePreparing, cancel
+	waitPlayback, resumePlayback := a.pl.SuspendForCacheMove()
+	a.cacheMoving, a.cacheMovePhase = true, cacheMovePreparing
 	go func() {
+		waitCtx, cancelWait := context.WithTimeout(context.Background(), cacheMoveReleaseTimeout)
+		waitPlayback(waitCtx)
+		cancelWait()
+
 		var last time.Time
-		cleanup, err := source.CopyToContext(ctx, target, func(done, total int64) {
+		move, err := source.MoveToContext(context.Background(), target, func(done, total int64) {
 			if done != 0 && done != total && time.Since(last) < 45*time.Millisecond {
 				return
 			}
@@ -92,27 +84,31 @@ func (a *app) startCacheMove(root string, target *player.Cache) {
 			if epoch != a.cacheMoveEpoch {
 				return
 			}
-			a.cacheMoveCancel, a.cacheMoving = nil, false
-			if ctx.Err() != nil {
-				err = ctx.Err()
-			}
-			if errors.Is(err, context.Canceled) {
-				a.cacheMovePhase, a.cacheMoveTarget = cacheMoveIdle, ""
-				return
-			}
+			a.cacheMoving = false
 			if err != nil {
 				a.cacheMovePhase, a.cacheMoveTarget = cacheMoveIdle, ""
 				a.cacheDirError = "缓存迁移失败：" + err.Error()
 				a.toast = "缓存迁移失败，继续使用原目录"
+				resumePlayback()
 				return
 			}
 			if err = a.commitCacheDirectory(root, target); err != nil {
+				_ = move.Rollback()
 				a.cacheMovePhase, a.cacheMoveTarget = cacheMoveIdle, ""
 				a.cacheDirError = "无法保存缓存目录：" + err.Error()
+				resumePlayback()
 				return
 			}
 			a.finishCacheMove(epoch)
-			a.runCacheCleanup(deferredCacheCleanup{source.Directory(), cleanup})
+			resumePlayback()
+			go func() {
+				if commitErr := move.Commit(); commitErr != nil {
+					a.post(func() {
+						a.cacheDirError = "已切换目录，部分原缓存未能删除：" + commitErr.Error()
+						a.toast = "已切换缓存目录，部分原缓存未能删除"
+					})
+				}
+			}()
 		})
 	}()
 }
@@ -128,73 +124,6 @@ func (a *app) finishCacheMove(epoch uint64) {
 			}
 		})
 	})
-}
-
-func (a *app) cancelCacheMigration() {
-	if a.cacheMoveCancel != nil {
-		a.cacheMoveCancel()
-	}
-}
-
-func pathWithin(path, dir string) bool {
-	if path == "" || dir == "" {
-		return false
-	}
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		absPath = filepath.Clean(path)
-	}
-	absDir, err := filepath.Abs(dir)
-	if err != nil {
-		absDir = filepath.Clean(dir)
-	}
-	if runtime.GOOS == "windows" {
-		absPath = strings.ToLower(absPath)
-		absDir = strings.ToLower(absDir)
-	}
-	rel, err := filepath.Rel(absDir, absPath)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
-}
-
-func (a *app) runCacheCleanup(item deferredCacheCleanup) {
-	go func() {
-		if err := item.cleanup(); err != nil {
-			a.post(func() {
-				if active := activeCachePath(a); pathWithin(active, item.sourceDir) {
-					a.lastActiveCachePath = active
-					a.deferredCacheCleanups = append(a.deferredCacheCleanups, item)
-					return
-				}
-				a.cacheDirError = "已切换目录，部分原缓存未能删除：" + err.Error()
-				a.toast = "已切换缓存目录，部分原缓存未能删除"
-			})
-		}
-	}()
-}
-
-func (a *app) retryCacheCleanupsOnPlaybackChange() {
-	path := activeCachePath(a)
-	if path == a.lastActiveCachePath {
-		return
-	}
-	a.lastActiveCachePath = path
-	if len(a.deferredCacheCleanups) == 0 {
-		return
-	}
-	retry := func() {
-		a.post(func() {
-			pending := a.deferredCacheCleanups
-			a.deferredCacheCleanups = nil
-			for _, item := range pending {
-				a.runCacheCleanup(item)
-			}
-		})
-	}
-	if cacheCleanupRetryDelay <= 0 {
-		retry()
-		return
-	}
-	time.AfterFunc(cacheCleanupRetryDelay, retry)
 }
 
 // commitCacheDirectory persists the new location before switching either cache user.

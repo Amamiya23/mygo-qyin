@@ -186,13 +186,11 @@ func TestSettingsFrames(t *testing.T) {
 				view          func()
 				width, height float32
 			}{{"cache-float-" + state + "-" + theme + ".png", a.view, 960, 680}}
-			if phase == cacheMoveCopying {
-				hosts = append(hosts, struct {
-					name          string
-					view          func()
-					width, height float32
-				}{"settings-float-" + theme + ".png", a.settingsView, 560, 720})
-			}
+			hosts = append(hosts, struct {
+				name          string
+				view          func()
+				width, height float32
+			}{"settings-float-" + state + "-" + theme + ".png", a.settingsView, 560, 720})
 			for _, host := range hosts {
 				tt := ui.NewTester(host.view, host.width, host.height)
 				tt.SetScale(2)

@@ -24,6 +24,9 @@ func newSongCache(s settings) *player.Cache {
 
 // applyCacheLimit gives the cache the limit the settings say.
 func (a *app) applyCacheLimit() {
+	if a.cacheMoving {
+		return
+	}
 	if cache := a.pl.Cache; cache != nil {
 		limit := int64(a.settings.CacheMB) << 20
 		go func() {
@@ -59,6 +62,9 @@ func (a *app) cacheMeasured(cache *player.Cache, n int64) {
 }
 
 func (a *app) clearCache() {
+	if a.cacheMoving {
+		return
+	}
 	if cache := a.pl.Cache; cache != nil {
 		a.cacheUsed = 0
 		go func() {

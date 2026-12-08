@@ -127,6 +127,60 @@ func (p *Player) ActiveCachePath() string {
 	return d.file.Name()
 }
 
+// SuspendForCacheMove detaches the active playback stream so open cache files
+// can be moved cleanly on Windows. wait closes the output and blocks until the
+// underlying file handle is released; resume reloads the suspended track from
+// the current cache at its previous position and play state.
+func (p *Player) SuspendForCacheMove() (wait func(context.Context), resume func()) {
+	noopWait := func(context.Context) {}
+	noopResume := func() {}
+	if p == nil {
+		return noopWait, noopResume
+	}
+	sess, hasSession := p.Session()
+	wasPlaying := p.playing
+	if p.cancelLoad != nil {
+		p.cancelLoad()
+		p.cancelLoad = nil
+	}
+	p.loading = false
+	out, st := p.out, p.stream
+	var dl *download
+	if st != nil {
+		dl, _ = st.source()
+		if dl != nil {
+			dl.abort()
+		}
+	}
+	p.out, p.stream, p.info = nil, nil, nil
+	p.playing, p.seeking = false, false
+	p.fade.attach(nil, 1)
+	if out != nil || st != nil || wasPlaying {
+		p.gen++
+		p.sync()
+	}
+	wait = func(ctx context.Context) {
+		if out != nil {
+			out.Pause()
+			out.Close()
+		} else if st != nil {
+			st.Close()
+		}
+		if dl != nil {
+			dl.waitReleased(ctx)
+		}
+	}
+	if !hasSession {
+		return wait, noopResume
+	}
+	return wait, func() {
+		p.queue, p.order = sess.Queue, sess.Order
+		p.shuffle, p.repeat = sess.Shuffle, sess.Repeat%3
+		p.radio = sess.Radio
+		p.loadSkipping(sess.At, 0, wasPlaying, time.Duration(sess.Position)*time.Millisecond)
+	}
+}
+
 // sync shows the system, and Changed, where playback is.
 func (p *Player) sync() {
 	if p.Changed != nil {

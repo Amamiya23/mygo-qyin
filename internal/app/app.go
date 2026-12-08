@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"runtime"
 	"time"
 
@@ -220,11 +219,8 @@ type app struct {
 	cacheMoveDone, cacheMoveTotal int64
 	cacheMovePhase                cacheMovePhase
 	cacheMoveTarget               string
-	cacheMoveCancel               context.CancelFunc
 	cacheMoveEpoch                uint64
 	cacheMoveTimer                *time.Timer
-	deferredCacheCleanups         []deferredCacheCleanup
-	lastActiveCachePath           string
 	update                        appUpdate
 
 	restored      bool // playback picked up where it was left
@@ -261,6 +257,9 @@ func (a *app) refreshArt() {
 
 func (a *app) action(fn func()) func() {
 	return func() {
+		if a.cacheMoving {
+			return
+		}
 		fn()
 		a.refreshView()
 	}
@@ -288,7 +287,10 @@ func (a *app) viewToggle(value *bool) *ui.Signal[bool] {
 // window, as in tests, it drops fn.
 func (a *app) post(fn func()) {
 	if a.postFn != nil {
-		a.postFn(a.action(fn))
+		a.postFn(func() {
+			fn()
+			a.refreshView()
+		})
 		return
 	}
 	if a.win == nil {
@@ -386,7 +388,6 @@ func (a *app) resumeMainWindow() {
 
 // playerChanged keeps every window in sync, including seeks while paused.
 func (a *app) playerChanged() {
-	a.retryCacheCleanupsOnPlaybackChange()
 	a.syncThumbnailBar()
 	if a.desktopLyrics != nil {
 		a.desktopLyrics.revision++

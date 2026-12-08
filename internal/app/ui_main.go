@@ -125,25 +125,32 @@ func (a *app) mainView() {
 }
 
 func (a *app) shortcuts() {
-	ui.Shortcut(0, ui.KeyBack, a.action(a.back))
-	ui.Shortcut(0, ui.KeyForward, a.action(a.goForward))
-	ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, a.action(a.back))
-	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, a.action(a.goForward))
-	ui.Shortcut(ui.Cmd, ui.KeyF, a.action(func() {
+	guard := func(fn func()) func() {
+		return a.action(func() {
+			if !a.cacheMoving {
+				fn()
+			}
+		})
+	}
+	ui.Shortcut(0, ui.KeyBack, guard(a.back))
+	ui.Shortcut(0, ui.KeyForward, guard(a.goForward))
+	ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, guard(a.back))
+	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, guard(a.goForward))
+	ui.Shortcut(ui.Cmd, ui.KeyF, guard(func() {
 		a.nowPlaying = false
 		a.searchBox.Focus()
 	}))
 	ui.Shortcut(0, ui.KeySpace, func() {
-		if !a.searchBox.Focused() && !a.settingsPane.FocusWithin() &&
+		if !a.cacheMoving && !a.searchBox.Focused() && !a.settingsPane.FocusWithin() &&
 			!a.lyricsSizeOpen && !a.lyricsSizeTrigger.Focused() && !a.square.tagsOpen && !a.square.tagsTrigger.Focused() {
 			a.pl.TogglePlay()
 		}
 	})
-	ui.Shortcut(0, ui.KeyEscape, a.action(func() {
+	ui.Shortcut(0, ui.KeyEscape, guard(func() {
 		a.nowPlaying = false
 	}))
 	for i := range 9 {
-		ui.Shortcut(ui.Cmd, ui.Key1+ui.Key(i), a.action(func() {
+		ui.Shortcut(ui.Cmd, ui.Key1+ui.Key(i), guard(func() {
 			if a.nowPlaying && a.pl.Current() != nil {
 				tabs := a.npTabs()
 				if i < len(tabs) {

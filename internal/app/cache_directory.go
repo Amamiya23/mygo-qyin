@@ -46,6 +46,9 @@ func (a *app) cacheDirectoryRow() {
 }
 
 func (a *app) chooseCacheDirectory() {
+	if a.cacheMoving {
+		return
+	}
 	path := a.settings.CacheDir
 	if a.settings.PendingCacheDir != nil {
 		path = *a.settings.PendingCacheDir

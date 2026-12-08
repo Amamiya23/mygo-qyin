@@ -48,8 +48,9 @@ type download struct {
 	// users counts what reads or writes the song: the stream decoding it,
 	// until it closes, and the goroutine fetching it. The last to go
 	// closes the file, and removes it unless the cache kept it.
-	users  int
-	closed bool
+	users    int
+	closed   bool
+	released chan struct{}
 }
 
 var streamHTTP = &http.Client{Transport: network.DefaultTransport()}
@@ -62,7 +63,7 @@ func startDownload(ctx context.Context, url string, size int64, part *os.File, k
 
 func startDownloadWith(ctx context.Context, url string, size int64, part *os.File, keep func(string, int64) (string, bool), keepOpen func(string, int64) (*os.File, string, bool, error), afterKeep func(string)) *download {
 	ctx, cancel := context.WithCancel(ctx)
-	d := &download{size: size, cancel: cancel, users: 2}
+	d := &download{size: size, cancel: cancel, users: 2, released: make(chan struct{})}
 	d.cond.L = &d.mu
 	switch {
 	case part != nil:
@@ -83,7 +84,7 @@ func prealloc(size int64) int64 { return min(size, maxPrealloc) }
 
 // downloaded returns a download that has all of b in already.
 func downloaded(b []byte) *download {
-	d := &download{data: b, n: int64(len(b)), size: int64(len(b)), done: true, cancel: func() {}, users: 1}
+	d := &download{data: b, n: int64(len(b)), size: int64(len(b)), done: true, cancel: func() {}, users: 1, released: make(chan struct{})}
 	d.atomicN.Store(d.n)
 	d.atomicDone.Store(1)
 	d.cond.L = &d.mu
@@ -93,7 +94,7 @@ func downloaded(b []byte) *download {
 // opened returns a download that has all of the file f in already, of
 // size bytes, as a song from the cache.
 func opened(f *os.File, size int64) *download {
-	d := &download{file: f, n: size, size: size, done: true, cancel: func() {}, users: 1}
+	d := &download{file: f, n: size, size: size, done: true, cancel: func() {}, users: 1, released: make(chan struct{})}
 	d.atomicN.Store(size)
 	d.atomicDone.Store(1)
 	d.cond.L = &d.mu
@@ -280,6 +281,31 @@ func (d *download) release() {
 	}
 	d.file, d.data, d.n, d.part = nil, nil, 0, ""
 	d.atomicN.Store(0)
+	if d.released != nil {
+		close(d.released)
+		d.released = nil
+	}
+}
+
+// waitReleased blocks until the last user has closed the underlying file handle.
+func (d *download) waitReleased(ctx context.Context) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	ch := d.released
+	d.mu.Unlock()
+	if ch == nil {
+		return
+	}
+	if ctx == nil {
+		<-ch
+		return
+	}
+	select {
+	case <-ch:
+	case <-ctx.Done():
+	}
 }
 
 // Progress returns the share of the song downloaded so far.

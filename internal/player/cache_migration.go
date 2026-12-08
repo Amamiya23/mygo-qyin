@@ -27,6 +27,10 @@ func (c *Cache) CopyTo(target *Cache, progress func(done, total int64)) (cleanup
 // CopyToContext copies cache entries until complete or cancelled. Cleanup is
 // returned only after a successful copy and removes only complete entries.
 func (c *Cache) CopyToContext(ctx context.Context, target *Cache, progress func(done, total int64)) (cleanup func() error, err error) {
+	return c.transferToContext(ctx, target, progress, nil)
+}
+
+func (c *Cache) transferToContext(ctx context.Context, target *Cache, progress func(done, total int64), move *cacheMoveTransaction) (cleanup func() error, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -149,6 +153,16 @@ func (c *Cache) CopyToContext(ctx context.Context, target *Cache, progress func(
 		}
 	}
 	advance(0)
+	transfer := func(file cacheMigrationFile, dir string) error {
+		if move != nil {
+			err := move.moveFile(ctx, file, dir, advance)
+			if errors.Is(err, errMigrationSourceMissing) {
+				return fmt.Errorf("source disappeared: %s", file.path)
+			}
+			return err
+		}
+		return file.copyToContext(ctx, dir, advance)
+	}
 	var copiedSongs []cacheMigrationSong
 	for _, song := range songs {
 		complete := true
@@ -156,7 +170,7 @@ func (c *Cache) CopyToContext(ctx context.Context, target *Cache, progress func(
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if err := file.copyToContext(ctx, targetDir, advance); errors.Is(err, errMigrationSourceMissing) {
+			if err := transfer(file, targetDir); errors.Is(err, errMigrationSourceMissing) {
 				advance(file.size)
 				complete = false
 			} else if err != nil {
@@ -176,7 +190,7 @@ func (c *Cache) CopyToContext(ctx context.Context, target *Cache, progress func(
 		if err := os.MkdirAll(destDir, 0o700); err != nil {
 			return nil, fmt.Errorf("create cache dir %s: %w", asset.subDir, err)
 		}
-		if err := asset.file.copyToContext(ctx, destDir, advance); errors.Is(err, errMigrationSourceMissing) {
+		if err := transfer(asset.file, destDir); errors.Is(err, errMigrationSourceMissing) {
 			advance(asset.file.size)
 			continue
 		} else if err != nil {

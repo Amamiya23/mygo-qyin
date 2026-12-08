@@ -31,29 +31,57 @@ func (a *app) cacheMigrationOverlay(inMain bool) {
 		}
 		return clamp01(float32(a.cacheMoveDone) / float32(a.cacheMoveTotal))
 	}
-	ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0)).PassThrough(true).Children(func() {
+	scrim := func() style.Color {
+		if c.Theme().Dark {
+			return radixInk.Alpha(.42)
+		}
+		return radixInk.Alpha(.18)
+	}
+	cardFill := func() style.Color {
+		if open() {
+			return look.Get().fill
+		}
+		if c.Theme().Dark {
+			return radixSage(true, 2).Alpha(.94)
+		}
+		return radixSage(false, 1)
+	}
+	cardShadow := func() style.BoxShadow {
+		if c.Theme().Dark {
+			return style.BoxShadow{Y: 20, Blur: 48, Spread: -10, Color: radixBlack(7)}
+		}
+		return style.BoxShadow{Y: 18, Blur: 44, Spread: -10, Color: radixInk.Alpha(.18)}
+	}
+	contentLeft := func() float32 {
+		if inMain && !open() {
+			return sidebarWidth
+		}
+		return 0
+	}
+	ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0)).PassThrough(func() bool { a.viewRevision(); return !a.cacheMoving }).Children(func() {
 		ui.Show(func() bool {
 			a.viewRevision()
 			return a.cacheMovePhase != cacheMoveIdle && (!inMain || a.settingsWin == nil)
 		}, func() {
-			animated := ui.AnimateTo(ratio, ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut})
-			bottom := func() float32 {
-				if !inMain {
-					return 20
-				}
-				a.viewRevision()
-				_, b := a.toastInsets(open(), 20)
-				return b
-			}
-			root := ui.Row().Key("cache-migration-overlay").Style(
-				style.Position(style.Absolute), style.Right(20), style.Bottom(bottom), style.Width(296),
-				style.Padding(11, 14), style.Radius(14), style.Gap(11), style.Align(style.Center),
-				style.Background(func() style.Color { return look.Get().fill }), style.BorderWidth(.5),
-				style.BorderColor(func() style.Color { return look.Get().edge }),
-				style.Shadow(func() style.BoxShadow { return style.BoxShadow{Y: 10, Blur: 28, Spread: -6, Color: look.Get().shadow} }),
-				style.Enter(style.Y(12), style.Scale(.96), style.Opacity(0)), style.Exit(style.Y(8), style.Scale(.97), style.Opacity(0)),
-				ui.Animate(&ui.Transition{Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: .12}}, ExitDuration: 240 * time.Millisecond, ExitEase: ui.EaseOut, Position: true, Pose: true, Opacity: true}),
-			).MaterialFunc(func() ui.Material { return glass.Blur{Radius: look.Get().blur} })
+			ui.Show(func() bool { a.viewRevision(); return a.cacheMoving }, func() {
+				ui.Box().Key("cache-migration-scrim").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0), style.Background(scrim), style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond}, Opacity: true}))
+			})
+			ui.Box().Style(style.Position(style.Absolute), style.Left(contentLeft), style.Right(0), style.Top(0), style.Bottom(0), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true).Children(func() {
+				animated := ui.AnimateTo(ratio, ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut})
+				root := ui.Row().Key("cache-migration-overlay").Style(
+					style.Width(312),
+					style.Padding(14, 18), style.Radius(16), style.Gap(12), style.Align(style.Center),
+					style.Background(cardFill), style.BorderWidth(1),
+					style.BorderColor(func() style.Color { return look.Get().edge }),
+					style.Shadow(cardShadow),
+					style.Enter(style.Y(10), style.Scale(.96), style.Opacity(0)), style.Exit(style.Y(6), style.Scale(.97), style.Opacity(0)),
+					ui.Animate(&ui.Transition{Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: .12}}, ExitDuration: 240 * time.Millisecond, ExitEase: ui.EaseOut, Position: true, Pose: true, Opacity: true}),
+				).MaterialFunc(func() ui.Material {
+					if !c.Theme().Dark && !open() {
+						return nil
+					}
+					return glass.Blur{Radius: look.Get().blur}
+				})
 			type drawState struct {
 				phase  cacheMovePhase
 				value  float32
@@ -80,7 +108,7 @@ func (a *app) cacheMigrationOverlay(inMain bool) {
 				}
 				accent := accentColor.Peek()
 				bar := ui.Rect{X: r.X, Y: r.Y + r.H - 2.5, W: r.W, H: 2.5}
-				p.Clip(r, 14, func() {
+				p.Clip(r, 16, func() {
 					if a.cacheMovePhase == cacheMoveDone {
 						p.Fill(bar, accent.Alpha(.75), 0)
 					} else if a.cacheMovePhase == cacheMoveCopying {
@@ -183,11 +211,7 @@ func (a *app) cacheMigrationOverlay(inMain bool) {
 						}
 					}).Style(style.FontSize(11.5), style.FontFeatures("tnum"), style.TextColor(func() style.Color { return look.Get().muted }), style.SingleLine(true)).Tooltip(target)
 				})
-				ui.Show(func() bool { a.viewRevision(); return a.cacheMoving }, func() {
-					ui.ButtonBase().Key("cancel-cache-move").Label("取消缓存迁移").Tooltip("取消迁移").Style(style.Width(24), style.Height(24), style.Radius(999), style.Align(style.Center), style.Justify(style.Center), style.Dynamic(func() style.Attr {
-						return style.Hover(style.Background(look.Get().actionHover), style.TextColor(look.Get().text))
-					}), style.TextColor(func() style.Color { return look.Get().muted })).OnClick(a.action(a.cancelCacheMigration)).Children(func() { ui.Icon(iconX).Style(style.Width(12), style.Height(12)) })
-				})
+			})
 			})
 		})
 	})
