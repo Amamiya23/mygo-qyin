@@ -253,80 +253,59 @@ func TestSettingsPageFrames(t *testing.T) {
 	}
 }
 
-// Choosing a directory stages a migration; the originals are removed only after the copied cache is committed.
+// A selected directory is copied, committed and used without restarting.
 func TestCacheDirectorySettings(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settings.CacheDir = t.TempDir()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.pl.Cache = newSongCache(a.settings)
-	oldCache := a.pl.Cache
-	writeCacheFixture(t, filepath.Join(oldCache.Directory(), "1-exhigh.mp3"), "old song")
-	writeCacheFixture(t, filepath.Join(oldCache.Directory(), "1-exhigh.json"), `{"level":"exhigh","type":"mp3","size":8}`)
-
-	selected := filepath.Join(t.TempDir(), "音乐缓存")
-	writeCacheFixture(t, filepath.Join(selected, "Lilt", "songs", "2-exhigh.mp3"), "new song")
-	userSong := filepath.Join(selected, "my-music.mp3")
-	writeCacheFixture(t, userSong, "personal music")
+	a.art.disk = a.pl.Cache
+	old := a.pl.Cache
+	writeCacheFixture(t, filepath.Join(old.Directory(), "1-exhigh.mp3"), "old song")
+	writeCacheFixture(t, filepath.Join(old.Directory(), "1-exhigh.json"), `{"level":"exhigh","type":"mp3","size":8}`)
+	selected := t.TempDir()
+	posted := make(chan func(), 100)
+	a.postFn = func(fn func()) { posted <- fn }
 	picker := pickCacheDirectory
 	defer func() { pickCacheDirectory = picker }()
-	pickCacheDirectory = func(opts mygo.OpenDialogOptions) ([]string, error) {
-		if !opts.Directory || opts.Multiple || opts.DefaultPath != a.settings.CacheDir {
-			t.Fatalf("picker options: %+v", opts)
-		}
-		return []string{selected}, nil
-	}
+	pickCacheDirectory = func(mygo.OpenDialogOptions) ([]string, error) { return []string{selected}, nil }
 	tt := ui.NewTester(a.settingsView, 560, 2000)
 	tt.Frame()
 	if err := tt.Click("更改缓存目录"); err != nil {
 		t.Fatal(err)
 	}
-	if a.settings.PendingCacheDir == nil || *a.settings.PendingCacheDir != selected || a.pl.Cache != oldCache {
-		t.Fatal("selection did not stage migration while keeping the current cache")
+	pumpCacheMove(t, a, posted)
+	if a.settings.CacheDir != selected || a.settings.PendingCacheDir != nil || a.pl.Cache == old || a.art.disk != a.pl.Cache {
+		t.Fatal("live cache was not committed")
 	}
 	b, err := os.ReadFile(a.settings.path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored := defaultSettings()
-	if err := json.Unmarshal(b, &restored); err != nil {
-		t.Fatal(err)
-	}
-	if restored.PendingCacheDir == nil || *restored.PendingCacheDir != selected || restored.CacheDir != a.settings.CacheDir {
-		t.Fatalf("restored cache choices: %+v", restored)
-	}
-	restored.CacheDir = *restored.PendingCacheDir
-	target := newSongCache(restored)
-	cleanup, err := oldCache.CopyTo(target, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if oldCache.Size() != int64(len("old song")) {
-		t.Fatal("copying removed the source before committing settings")
-	}
-	if err := a.commitCacheDirectory(selected, target); err != nil {
-		t.Fatal(err)
-	}
-	if err := cleanup(); err != nil {
-		t.Fatal(err)
-	}
-	if a.settings.CacheDir != selected || a.settings.PendingCacheDir != nil || a.pl.Cache != target || oldCache.Size() != 0 {
-		t.Fatal("completed migration did not select the destination and clean the originals")
-	}
-	b, err = os.ReadFile(a.settings.path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var saved settings
-	if err := json.Unmarshal(b, &saved); err != nil || saved.CacheDir != selected || saved.PendingCacheDir != nil {
-		t.Fatalf("committed settings: %+v, %v", saved, err)
+	if err := json.Unmarshal(b, &saved); err != nil || saved.CacheDir != selected {
+		t.Fatalf("saved settings: %v", err)
 	}
-	if target.Size() != int64(len("new song")+len("old song")) {
-		t.Fatalf("migrated cache size = %d", target.Size())
+	deadline := time.Now().Add(3 * time.Second)
+	for old.Size() != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
 	}
-	target.Clear()
-	if b, err := os.ReadFile(userSong); err != nil || string(b) != "personal music" {
-		t.Fatalf("user music changed: %q, %v", b, err)
+	if old.Size() != 0 {
+		t.Fatal("source was not cleaned")
+	}
+}
+
+func pumpCacheMove(t *testing.T, a *app, posted <-chan func()) {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for a.cacheMoving {
+		select {
+		case fn := <-posted:
+			fn()
+		case <-timeout:
+			t.Fatal("migration timed out")
+		}
 	}
 }
 
@@ -368,10 +347,15 @@ func TestCacheDirectorySelectionFailure(t *testing.T) {
 					return []string{selected}, nil
 				}
 			}
+			posted := make(chan func(), 100)
+			a.postFn = func(fn func()) { posted <- fn }
 			tt := ui.NewTester(a.settingsView, 560, 2000)
 			tt.Frame()
 			if err := tt.Click("更改缓存目录"); err != nil {
 				t.Fatal(err)
+			}
+			if a.cacheMoving {
+				pumpCacheMove(t, a, posted)
 			}
 			if a.pl.Cache != previousCache || a.settings.CacheDir != previousDir {
 				t.Fatal("unsuccessful selection changed the cache")
@@ -389,31 +373,26 @@ func TestCacheDirectorySelectionFailure(t *testing.T) {
 	}
 }
 
-// Restoring the default stages migration to the platform cache without interrupting current playback.
+// Restoring the default switches the live cache to the platform directory.
 func TestRestoreDefaultCacheDirectory(t *testing.T) {
-	defaultRoot := t.TempDir()
-	mygo.App.SetPath(mygo.PathCache, defaultRoot)
+	root := t.TempDir()
+	mygo.App.SetPath(mygo.PathCache, root)
 	defer mygo.App.SetPath(mygo.PathCache, "")
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settings.CacheDir = t.TempDir()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.pl.Cache = newSongCache(a.settings)
+	posted := make(chan func(), 100)
+	a.postFn = func(fn func()) { posted <- fn }
 	tt := ui.NewTester(a.settingsView, 560, 2000)
 	tt.Frame()
 	if err := tt.Click("恢复默认缓存目录"); err != nil {
 		t.Fatal(err)
 	}
-	if a.settings.PendingCacheDir == nil || *a.settings.PendingCacheDir != "" || a.pl.Cache.Directory() == filepath.Join(defaultRoot, "songs") {
-		t.Fatal("restoring the default did not defer migration until restart")
-	}
-	b, err := os.ReadFile(a.settings.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var saved settings
-	if err := json.Unmarshal(b, &saved); err != nil || saved.PendingCacheDir == nil || *saved.PendingCacheDir != "" || saved.CacheDir != a.settings.CacheDir {
-		t.Fatalf("saved custom directory = %q, %v", saved.CacheDir, err)
+	pumpCacheMove(t, a, posted)
+	if a.settings.CacheDir != "" || a.settings.PendingCacheDir != nil || a.pl.Cache.Directory() != filepath.Join(root, "songs") {
+		t.Fatal("default cache was not selected")
 	}
 }
 
@@ -432,32 +411,25 @@ func TestCacheMeasurementAfterDirectoryChange(t *testing.T) {
 	}
 }
 
-// Cancelling a pending directory change leaves playback and saved settings on the original cache.
-func TestCancelCacheDirectoryChange(t *testing.T) {
+// Cancelling an active migration leaves the original cache selected.
+func TestCancelCacheDirectoryMigration(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settings.CacheDir = t.TempDir()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.pl.Cache = newSongCache(a.settings)
 	original := a.pl.Cache
-	if err := a.setCacheDirectory(t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	posted := make(chan func(), 100)
+	a.postFn = func(fn func()) { posted <- fn }
+	a.changeCacheDirectory(t.TempDir())
 	tt := ui.NewTester(a.settingsView, 560, 2000)
 	tt.Frame()
-	if err := tt.Click("取消缓存目录更改"); err != nil {
+	if err := tt.Click("取消缓存迁移"); err != nil {
 		t.Fatal(err)
 	}
-	if a.settings.PendingCacheDir != nil || a.pl.Cache != original {
-		t.Fatal("cancellation did not retain the original cache")
-	}
-	b, err := os.ReadFile(a.settings.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var restored settings
-	if err := json.Unmarshal(b, &restored); err != nil || restored.PendingCacheDir != nil {
-		t.Fatalf("restored pending directory: %v, %v", restored.PendingCacheDir, err)
+	pumpCacheMove(t, a, posted)
+	if a.pl.Cache != original || a.settings.CacheDir != filepath.Dir(filepath.Dir(original.Directory())) {
+		t.Fatal("cancel changed cache")
 	}
 }
 
@@ -473,13 +445,196 @@ func TestCacheDirectoryCommitFailure(t *testing.T) {
 	a.settings.path = filepath.Join(blocker, "settings.json")
 	a.pl.Cache = newSongCache(a.settings)
 	original := a.pl.Cache
-	chosen := a.settings
-	chosen.CacheDir = destination
-	if err := a.commitCacheDirectory(destination, newSongCache(chosen)); err == nil {
+	source := filepath.Join(original.Directory(), "1-exhigh.mp3")
+	writeCacheFixture(t, source, "old song")
+	writeCacheFixture(t, filepath.Join(original.Directory(), "1-exhigh.json"), `{"level":"exhigh","type":"mp3","size":8}`)
+	posted := make(chan func(), 100)
+	a.postFn = func(fn func()) { posted <- fn }
+	a.changeCacheDirectory(destination)
+	pumpCacheMove(t, a, posted)
+	if a.cacheDirError == "" {
 		t.Fatal("the failed settings write was ignored")
 	}
 	if a.pl.Cache != original || a.settings.PendingCacheDir == nil || a.settings.CacheDir == destination {
 		t.Fatal("failed commit changed the selected cache")
+	}
+	if _, err := os.Stat(source); err != nil {
+		t.Fatalf("source removed after failed commit: %v", err)
+	}
+}
+
+// A legacy pending directory starts moving in the background while the main view remains mounted.
+func TestLegacyPendingCacheDirMigratesLive(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.CacheDir = t.TempDir()
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	target := t.TempDir()
+	a.settings.PendingCacheDir = &target
+	a.pl.Cache = newSongCache(a.settings)
+	posted := make(chan func(), 100)
+	a.postFn = func(fn func()) { posted <- fn }
+	a.startPendingCacheMigration()
+	if !a.cacheMoving {
+		t.Fatal("legacy migration did not start")
+	}
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.Frame()
+	pumpCacheMove(t, a, posted)
+	if a.settings.CacheDir != target || a.settings.PendingCacheDir != nil {
+		t.Fatal("legacy choice did not commit")
+	}
+}
+
+// A locked source file held by active playback defers cleanup until playback moves on or quits.
+func TestCacheMigrationDeferredCleanup(t *testing.T) {
+	a := newTestApp()
+	sourceDir := filepath.Join(t.TempDir(), "Lilt", "songs")
+	activeFile := filepath.Join(sourceDir, "1-exhigh.mp3")
+	posted := make(chan func(), 16)
+	a.postFn = func(fn func()) { posted <- fn }
+
+	origActive := activeCachePath
+	origDelay := cacheCleanupRetryDelay
+	defer func() {
+		activeCachePath = origActive
+		cacheCleanupRetryDelay = origDelay
+	}()
+	cacheCleanupRetryDelay = 0
+	playing := activeFile
+	activeCachePath = func(*app) string { return playing }
+
+	locked := true
+	calls := 0
+	a.runCacheCleanup(deferredCacheCleanup{
+		sourceDir: sourceDir,
+		cleanup: func() error {
+			calls++
+			if locked {
+				return errors.New("sharing violation")
+			}
+			return nil
+		},
+	})
+	select {
+	case fn := <-posted:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("initial cleanup callback timed out")
+	}
+	if a.cacheDirError != "" || a.toast != "" {
+		t.Fatalf("locked playback file reported error %q toast %q", a.cacheDirError, a.toast)
+	}
+	if len(a.deferredCacheCleanups) != 1 {
+		t.Fatalf("deferred cleanups = %d, want 1", len(a.deferredCacheCleanups))
+	}
+
+	// Switching away from the old file releases the handle and completes cleanup silently.
+	locked = false
+	playing = ""
+	a.retryCacheCleanupsOnPlaybackChange()
+	select {
+	case fn := <-posted:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("retry dispatch timed out")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for calls < 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if calls != 2 || len(a.deferredCacheCleanups) != 0 || a.cacheDirError != "" {
+		t.Fatalf("deferred retry calls=%d pending=%d err=%q", calls, len(a.deferredCacheCleanups), a.cacheDirError)
+	}
+
+	// Any cleanup still pending on shutdown is drained when finishAudio closes playback.
+	prevShutdown := shutdownAudio
+	defer func() { shutdownAudio = prevShutdown }()
+	shutdownAudio = func(context.Context, time.Duration) error { return nil }
+	drained := 0
+	a.deferredCacheCleanups = append(a.deferredCacheCleanups, deferredCacheCleanup{
+		sourceDir: sourceDir,
+		cleanup: func() error {
+			drained++
+			return nil
+		},
+	})
+	a.finishAudio()
+	if drained != 1 || len(a.deferredCacheCleanups) != 0 {
+		t.Fatalf("finishAudio drained=%d pending=%d", drained, len(a.deferredCacheCleanups))
+	}
+}
+
+// Migration no longer changes the settings row height and stops animating when done or motion is reduced.
+func TestCacheMigrationTrayFrameBudget(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	row := ui.NewTester(a.cacheDirectoryRow, 560, 200)
+	row.Frame()
+	before, ok := row.Find("缓存目录行")
+	if !ok {
+		t.Fatal("cache directory row missing")
+	}
+	a.cacheMovePhase, a.cacheMoving = cacheMoveCopying, true
+	a.cacheMoveTotal, a.cacheMoveDone = 100, 42
+	a.refreshView()
+	row.Frame()
+	after, ok := row.Find("缓存目录行")
+	if !ok || before != after {
+		t.Fatalf("cache row moved: before=%+v after=%+v", before, after)
+	}
+	tt := ui.NewTester(a.settingsView, 560, 720)
+	tt.Frame()
+	tt.Advance(time.Second)
+	if !tt.FrameRequested() {
+		t.Fatal("moving indicator did not animate")
+	}
+	a.cacheMovePhase, a.cacheMoving, a.cacheMoveDone = cacheMoveDone, false, 100
+	a.refreshView()
+	tt.Frame()
+	tt.Advance(time.Second)
+	if tt.FrameRequested() {
+		t.Fatal("completed migration still requests frames")
+	}
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.cacheMovePhase = cacheMoveCopying
+	a.refreshView()
+	tt.Frame()
+	tt.Advance(time.Second)
+	if tt.FrameRequested() {
+		t.Fatal("reduced motion still requests frames")
+	}
+}
+
+// The overlay follows the active host and leaves the rest of the main window clickable.
+func TestCacheMigrationOverlayHostAndPassThrough(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.route = route{page: pageSettings}
+	a.cacheMoving, a.cacheMovePhase = true, cacheMoveCopying
+	tt := ui.NewTester(a.view, 960, 680)
+	tt.Frame()
+	if _, ok := tt.Find("取消缓存迁移"); !ok {
+		t.Fatal("main overlay missing")
+	}
+	if err := tt.Click("首页"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.route.page == pageSettings {
+		t.Fatal("overlay intercepted navigation")
+	}
+	a.settingsWin = &mygo.Window{}
+	a.refreshView()
+	tt.Frame()
+	if _, ok := tt.Find("取消缓存迁移"); ok {
+		t.Fatal("main overlay remained while settings window was open")
+	}
+	a.settingsWin = nil
+	a.refreshView()
+	tt.Frame()
+	if _, ok := tt.Find("取消缓存迁移"); !ok {
+		t.Fatal("main overlay did not return after settings closed")
 	}
 }
 

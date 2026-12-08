@@ -34,16 +34,7 @@ func (a *app) view() {
 		a.viewRevision()
 		return a.pal.bg
 	}))
-	ui.DynamicOn(func() bool {
-		a.viewRevision()
-		return a.cacheMoving
-	}, func(moving bool) {
-		if moving {
-			ui.Dynamic(func() { a.viewRevision(); a.cacheMigrationView() })
-			return
-		}
-		a.mainView()
-	})
+	a.mainView()
 }
 
 func (a *app) mainView() {
@@ -130,6 +121,7 @@ func (a *app) mainView() {
 		a.syncWindows()
 	})
 	a.toastViewport()
+	a.cacheMigrationOverlay(true)
 }
 
 func (a *app) shortcuts() {

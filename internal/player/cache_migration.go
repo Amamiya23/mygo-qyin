@@ -1,6 +1,7 @@
 package player
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,11 +14,22 @@ import (
 	"lilt/internal/qqmusic"
 )
 
+var errMigrationSourceMissing = errors.New("migration source disappeared")
+
 // CopyTo copies complete songs, covers and lyrics into target before playback
 // starts. The caller commits the new cache setting before calling cleanup to
 // remove the old files. A same-name target is replaced only after its source
 // has been fully copied.
 func (c *Cache) CopyTo(target *Cache, progress func(done, total int64)) (cleanup func() error, err error) {
+	return c.CopyToContext(context.Background(), target, progress)
+}
+
+// CopyToContext copies cache entries until complete or cancelled. Cleanup is
+// returned only after a successful copy and removes only complete entries.
+func (c *Cache) CopyToContext(ctx context.Context, target *Cache, progress func(done, total int64)) (cleanup func() error, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if c == nil || target == nil {
 		return nil, errors.New("cache migration requires a source and target")
 	}
@@ -59,11 +71,17 @@ func (c *Cache) CopyTo(target *Cache, progress func(done, total int64)) (cleanup
 	var songs []cacheMigrationSong
 	var total int64
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		ext := filepath.Ext(entry.Name())
 		if ext != ".mp3" && ext != ".flac" {
 			continue
 		}
 		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -85,6 +103,9 @@ func (c *Cache) CopyTo(target *Cache, progress func(done, total int64)) (cleanup
 			continue
 		}
 		metaInfo, err := os.Stat(metaPath)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -128,26 +149,48 @@ func (c *Cache) CopyTo(target *Cache, progress func(done, total int64)) (cleanup
 		}
 	}
 	advance(0)
+	var copiedSongs []cacheMigrationSong
 	for _, song := range songs {
+		complete := true
 		for _, file := range []cacheMigrationFile{song.audio, song.meta} {
-			if err := file.copyTo(targetDir, advance); err != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if err := file.copyToContext(ctx, targetDir, advance); errors.Is(err, errMigrationSourceMissing) {
+				advance(file.size)
+				complete = false
+			} else if err != nil {
 				return nil, fmt.Errorf("copy cache %s: %w", filepath.Base(file.path), err)
 			}
 		}
+		if complete {
+			copiedSongs = append(copiedSongs, song)
+		}
 	}
+	var copiedAssets []cacheMigrationAsset
 	for _, asset := range assets {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		destDir := filepath.Join(targetDir, asset.subDir)
 		if err := os.MkdirAll(destDir, 0o700); err != nil {
 			return nil, fmt.Errorf("create cache dir %s: %w", asset.subDir, err)
 		}
-		if err := asset.file.copyTo(destDir, advance); err != nil {
+		if err := asset.file.copyToContext(ctx, destDir, advance); errors.Is(err, errMigrationSourceMissing) {
+			advance(asset.file.size)
+			continue
+		} else if err != nil {
 			return nil, fmt.Errorf("copy cache %s: %w", filepath.Base(asset.file.path), err)
 		}
+		copiedAssets = append(copiedAssets, asset)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return func() error {
 		c.Wait()
 		var failures []error
-		for _, song := range songs {
+		for _, song := range copiedSongs {
 			if err := os.Remove(song.audio.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				failures = append(failures, err)
 				continue // Keep the matching metadata while the source audio remains.
@@ -156,7 +199,7 @@ func (c *Cache) CopyTo(target *Cache, progress func(done, total int64)) (cleanup
 				failures = append(failures, err)
 			}
 		}
-		for _, asset := range assets {
+		for _, asset := range copiedAssets {
 			if err := os.Remove(asset.file.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				failures = append(failures, err)
 			}
@@ -195,6 +238,9 @@ func collectMigrationAssets(dir, subDir, wantExt string, validateLyrics bool) ([
 			continue
 		}
 		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, 0, err
 		}
@@ -204,6 +250,9 @@ func collectMigrationAssets(dir, subDir, wantExt string, validateLyrics bool) ([
 		path := filepath.Join(dir, entry.Name())
 		if validateLyrics {
 			b, err := os.ReadFile(path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			if err != nil {
 				return nil, 0, err
 			}
@@ -222,8 +271,18 @@ func collectMigrationAssets(dir, subDir, wantExt string, validateLyrics bool) ([
 }
 
 func (f cacheMigrationFile) copyTo(dir string, progress func(int64)) error {
+	return f.copyToContext(context.Background(), dir, progress)
+}
+
+func (f cacheMigrationFile) copyToContext(ctx context.Context, dir string, progress func(int64)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	source, err := os.Open(f.path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errMigrationSourceMissing
+		}
 		return err
 	}
 	defer source.Close()
@@ -235,12 +294,15 @@ func (f cacheMigrationFile) copyTo(dir string, progress func(int64)) error {
 		temp.Close()
 		os.Remove(temp.Name())
 	}()
-	n, err := io.Copy(cacheMigrationWriter{temp, progress}, source)
+	n, err := io.Copy(cacheMigrationWriter{temp, progress, ctx}, source)
 	if err != nil {
 		return err
 	}
 	if n != f.size {
 		return fmt.Errorf("copied %d bytes, expected %d", n, f.size)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := temp.Close(); err != nil {
 		return err
@@ -254,9 +316,13 @@ func (f cacheMigrationFile) copyTo(dir string, progress func(int64)) error {
 type cacheMigrationWriter struct {
 	io.Writer
 	progress func(int64)
+	ctx      context.Context
 }
 
 func (w cacheMigrationWriter) Write(b []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
 	n, err := w.Writer.Write(b)
 	w.progress(int64(n))
 	return n, err

@@ -110,6 +110,23 @@ func New(post func(func())) *Player {
 	return p
 }
 
+// ActiveCachePath returns the file currently used by the playback stream.
+func (p *Player) ActiveCachePath() string {
+	if p == nil || p.stream == nil {
+		return ""
+	}
+	d, _ := p.stream.source()
+	if d == nil {
+		return ""
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.file == nil {
+		return ""
+	}
+	return d.file.Name()
+}
+
 // sync shows the system, and Changed, where playback is.
 func (p *Player) sync() {
 	if p.Changed != nil {

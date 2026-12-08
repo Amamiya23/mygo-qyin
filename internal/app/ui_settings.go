@@ -55,8 +55,10 @@ func (a *app) openSettings() {
 	})
 	a.settingsWin.OnClosed(func() {
 		a.settingsWin = nil
+		a.refreshView()
 		a.syncDock()
 	})
+	a.refreshView()
 	a.syncDock()
 }
 
@@ -94,6 +96,7 @@ func (a *app) settingsView() {
 		}
 	})
 	placeToastViewport(func() bool { return false }, func() (float32, float32) { return 0, c.Theme().Space(6) })
+	a.cacheMigrationOverlay(false)
 }
 
 // settingsPage shares the settings controls with the macOS window.

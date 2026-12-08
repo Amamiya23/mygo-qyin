@@ -158,55 +158,56 @@ func TestVolumeBalanceMigration(t *testing.T) {
 	}
 }
 
-// With NM_FRAMES set, saves settings and startup migration progress in both themes.
+// With NM_FRAMES set, saves migration overlays in both hosts and themes.
 func TestSettingsFrames(t *testing.T) {
 	dir := os.Getenv("NM_FRAMES")
 	if dir == "" {
 		t.Skip()
 	}
 	for _, dark := range []bool{false, true} {
-		for _, width := range []int{480, 560, 880} {
+		theme := "light"
+		if dark {
+			theme = "dark"
+		}
+		for _, phase := range []cacheMovePhase{cacheMoveCopying, cacheMoveDone} {
 			a := newTestApp()
-			a.tray = &mygo.Tray{}
 			a.settings = defaultSettings()
-			a.settings.QuitOnClose = dark
-			a.settings.CacheDir = filepath.Join(t.TempDir(), "音乐缓存")
-			a.settings.CacheMB = 5120
 			a.pl.Cache = newSongCache(a.settings)
-			a.cacheUsed = 5 << 30
-			if dark {
-				pending := filepath.Join(t.TempDir(), "另一个磁盘")
-				a.settings.PendingCacheDir = &pending
+			a.route = route{page: pageSettings}
+			a.cacheMovePhase, a.cacheMoving = phase, phase == cacheMoveCopying
+			a.cacheMoveTarget = filepath.Join(t.TempDir(), "音乐缓存", "Lilt", "songs")
+			a.cacheMoveDone, a.cacheMoveTotal = 42<<20, 100<<20
+			state := "copying"
+			if phase == cacheMoveDone {
+				state = "done"
 			}
-			view, height := a.settingsView, 1400
-			if width == 880 {
-				a.cacheMoving = true
-				a.cacheMoveDone, a.cacheMoveTotal = 2<<30, 5<<30
-				view, height = a.view, 580
+			hosts := []struct {
+				name          string
+				view          func()
+				width, height float32
+			}{{"cache-float-" + state + "-" + theme + ".png", a.view, 960, 680}}
+			if phase == cacheMoveCopying {
+				hosts = append(hosts, struct {
+					name          string
+					view          func()
+					width, height float32
+				}{"settings-float-" + theme + ".png", a.settingsView, 560, 720})
 			}
-			tt := ui.NewTester(view, float32(width), float32(height))
-			tt.SetScale(2)
-			tt.SetDark(dark)
-			tt.Frame()
-			appearance := "light"
-			if dark {
-				appearance = "dark"
-			}
-			name := fmt.Sprintf("settings-%d-%s.png", width, appearance)
-			if a.cacheMoving {
-				name = "cache-migration-" + appearance + ".png"
-			}
-			f, err := os.Create(filepath.Join(dir, name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = png.Encode(f, tt.Image())
-			closeErr := f.Close()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if closeErr != nil {
-				t.Fatal(closeErr)
+			for _, host := range hosts {
+				tt := ui.NewTester(host.view, host.width, host.height)
+				tt.SetScale(2)
+				tt.SetDark(dark)
+				tt.Frame()
+				tt.Advance(time.Second)
+				f, err := os.Create(filepath.Join(dir, host.name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = png.Encode(f, tt.Image())
+				closeErr := f.Close()
+				if err != nil || closeErr != nil {
+					t.Fatalf("write frame: %v, %v", err, closeErr)
+				}
 			}
 		}
 	}

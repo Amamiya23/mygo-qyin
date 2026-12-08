@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"runtime"
 	"time"
 
@@ -215,8 +216,15 @@ type app struct {
 	settingsPane                  ui.Element
 	cacheUsed                     int64  // the bytes the song cache takes, -1 until measured
 	cacheDirError                 string // a directory selection that could not be applied
-	cacheMoving                   bool   // startup migration finishes before playback is restored
+	cacheMoving                   bool
 	cacheMoveDone, cacheMoveTotal int64
+	cacheMovePhase                cacheMovePhase
+	cacheMoveTarget               string
+	cacheMoveCancel               context.CancelFunc
+	cacheMoveEpoch                uint64
+	cacheMoveTimer                *time.Timer
+	deferredCacheCleanups         []deferredCacheCleanup
+	lastActiveCachePath           string
 	update                        appUpdate
 
 	restored      bool // playback picked up where it was left
@@ -378,6 +386,7 @@ func (a *app) resumeMainWindow() {
 
 // playerChanged keeps every window in sync, including seeks while paused.
 func (a *app) playerChanged() {
+	a.retryCacheCleanupsOnPlaybackChange()
 	a.syncThumbnailBar()
 	if a.desktopLyrics != nil {
 		a.desktopLyrics.revision++
@@ -458,7 +467,6 @@ func Run() error {
 		a.pl.PlaybackFade = func() bool { return a.settings.PlaybackFade }
 		a.pl.Cache = newSongCache(a.settings)
 		a.art.disk = a.pl.Cache
-		a.cacheMoving = a.settings.PendingCacheDir != nil
 		a.pl.Changed = a.playerChanged
 		a.volume = a.settings.Volume
 		a.pl.SetVolume(a.volume)
@@ -497,11 +505,8 @@ func Run() error {
 			a.win.OnReadyToShow(a.win.Show)
 		}
 		a.setMenu()
-		if a.cacheMoving {
-			a.startCacheMigration()
-		} else {
-			a.boot()
-		}
+		a.boot()
+		a.startPendingCacheMigration()
 		// The notch player is macOS's, over its menu bar: elsewhere it would
 		// hang at the top of the screen as a black box.
 		if runtime.GOOS == "darwin" {

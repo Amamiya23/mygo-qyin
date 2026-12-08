@@ -17,48 +17,29 @@ var pickCacheDirectory = mygo.Dialog.Open
 
 // cacheDirectoryRow shows the actual song directory and its picker.
 func (a *app) cacheDirectoryRow() {
-	type directoryState struct {
-		path, issue             string
-		pending, custom, moving bool
-	}
-	ui.DynamicOn(func() directoryState {
+	c := ui.Current()
+	p := paletteFor(c.Theme())
+	path := func() string {
 		a.viewRevision()
-		state := directoryState{path: "默认目录", issue: a.cacheDirError, custom: a.settings.CacheDir != "", moving: a.cacheMoving}
-		if cache := a.pl.Cache; cache != nil {
-			state.path = cache.Directory()
+		if a.pl.Cache != nil {
+			return a.pl.Cache.Directory()
 		}
-		if pending := a.settings.PendingCacheDir; pending != nil {
-			state.pending, state.path = true, "默认目录"
-			if *pending != "" {
-				state.path = filepath.Join(*pending, "Lilt", "songs")
-			}
-		}
-		return state
-	}, func(state directoryState) {
-		c := ui.Current()
-		p := paletteFor(c.Theme())
-		ui.Row().Style(style.Padding(12, 16), style.Gap(16), style.Align(style.Center), style.MinHeight(48)).Children(func() {
+		return "默认目录"
+	}
+	ui.Column().Key("cache-directory-row").Label("缓存目录行").Style(style.Padding(12, 16), style.MinHeight(48)).Children(func() {
+		ui.Row().Style(style.Gap(16), style.Align(style.Center)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
 				ui.Text("缓存目录").Style(style.FontSize(13.5), style.FontWeight(500))
-				ui.Text(state.path).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true)).Tooltip(state.path)
-				if state.pending {
-					ui.Text("重启后迁移并生效").Style(style.FontSize(12), style.TextColor(p.muted))
-				}
-				if state.issue != "" {
-					ui.Text(state.issue).Style(style.FontSize(12), style.TextColor(radixRed(p.dark, 11)), style.LineHeight(1.4))
-				}
+				ui.Text(path).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true)).Tooltip(path)
+				ui.Show(func() bool { a.viewRevision(); return a.cacheDirError != "" }, func() {
+					ui.Text(func() string { a.viewRevision(); return a.cacheDirError }).Style(style.FontSize(12), style.TextColor(radixRed(p.dark, 11)), style.LineHeight(1.4))
+				})
 			})
 			ui.Row().Style(style.Gap(8)).Children(func() {
-				if state.pending {
-					ui.Button("取消更改").Key("cancel-cache-dir").Label("取消缓存目录更改").Disabled(state.moving).OnClick(a.action(func() {
-						a.changeCacheDirectory(a.settings.CacheDir)
-					}))
-				} else if state.custom {
-					ui.Button("恢复默认").Key("default-cache-dir").Label("恢复默认缓存目录").Disabled(state.moving).OnClick(a.action(func() {
-						a.changeCacheDirectory("")
-					}))
-				}
-				ui.Button("更改").Key("cache-dir").Label("更改缓存目录").Disabled(state.moving).OnClick(a.action(a.chooseCacheDirectory))
+				ui.Show(func() bool { a.viewRevision(); return a.settings.CacheDir != "" }, func() {
+					ui.Button("恢复默认").Key("default-cache-dir").Label("恢复默认缓存目录").Disabled(func() bool { a.viewRevision(); return a.cacheMoving }).OnClick(a.action(func() { a.changeCacheDirectory("") }))
+				})
+				ui.Button("更改").Key("cache-dir").Label("更改缓存目录").Disabled(func() bool { a.viewRevision(); return a.cacheMoving }).OnClick(a.action(a.chooseCacheDirectory))
 			})
 		})
 	})
@@ -100,7 +81,7 @@ func (a *app) changeCacheDirectory(dir string) {
 	}
 }
 
-// setCacheDirectory stages a validated directory for migration before the next playback session.
+// setCacheDirectory validates the destination before starting a live migration.
 func (a *app) setCacheDirectory(dir string) error {
 	if a.cacheMoving {
 		return fmt.Errorf("正在迁移缓存")
@@ -111,22 +92,17 @@ func (a *app) setCacheDirectory(dir string) error {
 		}
 		dir = filepath.Clean(dir)
 	}
-	next := a.settings
-	if dir == next.CacheDir {
-		next.PendingCacheDir = nil
-	} else {
-		chosen := next
-		chosen.CacheDir = dir
-		if _, err := prepareSongCache(chosen); err != nil {
-			return err
-		}
-		next.PendingCacheDir = &dir
+	if dir == a.settings.CacheDir && a.settings.PendingCacheDir == nil {
+		a.cacheDirError = ""
+		return nil
 	}
-	if err := next.save(); err != nil {
-		return fmt.Errorf("无法保存缓存目录：%w", err)
+	chosen := a.settings
+	chosen.CacheDir = dir
+	target, err := prepareSongCache(chosen)
+	if err != nil {
+		return err
 	}
-	a.settings = next
-	a.cacheDirError = ""
+	a.startCacheMove(dir, target)
 	return nil
 }
 

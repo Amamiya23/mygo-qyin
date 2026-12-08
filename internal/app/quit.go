@@ -36,4 +36,8 @@ func (a *app) finishAudio() {
 	if err := shutdownAudio(ctx, fade); err != nil {
 		log.Printf("audio shutdown: %v", err)
 	}
+	for _, pending := range a.deferredCacheCleanups {
+		_ = pending.cleanup()
+	}
+	a.deferredCacheCleanups = nil
 }

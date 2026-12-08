@@ -2,6 +2,7 @@ package player
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -13,6 +14,55 @@ import (
 
 	"lilt/internal/qqmusic"
 )
+
+// Cancelling during a copy leaves the original intact and removes the partial temporary file.
+func TestCacheCopyToContextCancelled(t *testing.T) {
+	root := t.TempDir()
+	sourceDir, targetDir := filepath.Join(root, "old"), filepath.Join(root, "new")
+	files := migrationSong(t, sourceDir, "1-exhigh.mp3", strings.Repeat("a", 256<<10))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cleanup, err := NewCache(sourceDir, 1<<30).CopyToContext(ctx, NewCache(targetDir, 1<<30), func(done, _ int64) {
+		if done > 0 {
+			cancel()
+		}
+	})
+	if !errors.Is(err, context.Canceled) || cleanup != nil {
+		t.Fatalf("cleanup %v, error %v", cleanup != nil, err)
+	}
+	for name, content := range files {
+		if got, err := os.ReadFile(filepath.Join(sourceDir, name)); err != nil || !bytes.Equal(got, content) {
+			t.Fatalf("source %s changed: %v", name, err)
+		}
+	}
+	entries, err := os.ReadDir(targetDir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("partial copy remains: %v, %v", entries, err)
+	}
+}
+
+// An entry evicted after enumeration does not abort migration or delete its remaining metadata.
+func TestCacheCopyToContextVanished(t *testing.T) {
+	root := t.TempDir()
+	sourceDir, targetDir := filepath.Join(root, "old"), filepath.Join(root, "new")
+	migrationSong(t, sourceDir, "1-exhigh.mp3", "recording")
+	cleanup, err := NewCache(sourceDir, 1<<30).CopyToContext(context.Background(), NewCache(targetDir, 1<<30), func(done, _ int64) {
+		if done == 0 {
+			if err := os.Remove(filepath.Join(sourceDir, "1-exhigh.mp3")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(sourceDir, "1-exhigh.json")); err != nil {
+		t.Fatalf("remaining metadata removed: %v", err)
+	}
+}
 
 func migrationSong(t *testing.T, dir, name, text string) map[string][]byte {
 	t.Helper()
